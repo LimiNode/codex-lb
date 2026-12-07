@@ -42,13 +42,19 @@ and unbound paths. Soft sticky routing is intentionally unchanged.
 Read-only inspection of the running `codex-lb` container confirms image
 `ghcr.io/soju06/codex-lb:1.25.0-beta.9`, two configured accounts, one `active`
 and one `paused`, and no database writes. Over the last seven days the
-request-log database contains 1,391 `server_is_overloaded` failures and 344
+request-log database contains 1,337 `server_is_overloaded` failures and 344
 `no_accounts` failures. Around 09:29 UTC on 7 December, five consecutive
 `no_accounts` failures occurred for `prompt_cache` requests with
 `sticky_key_source=thread_header` after repeated overloads on the same active
 account. The paused account was not used. This evidence supports the
 single-active-account hard-owner failure mode, while upstream availability
 remains an independent external factor.
+
+The supplied trace adds a tighter sequence at 07:59 UTC. Three overloads on
+the active account are followed by isolation at 07:59:57, a degraded response
+at 07:59:58, and repeated `No available accounts` until a later selection
+returns to the same account. That sequence is the regression scenario used by
+the deterministic selector tests.
 
 ## Upstream comparison
 
@@ -71,9 +77,20 @@ still returns a typed selection failure.
 
 Focused regressions cover the active sole-owner case, hard persisted
 unavailability, healthy-sibling preference, pinned-owner retention, and the
-required-owner contract path. Repository lint, formatting, type checks, and the
-full test suite are run after implementation. Hosted CI and a production Docker
+required-owner contract path. The three touched test modules pass 414 tests.
+Ruff, formatting, proxy architecture, cancellation-safety, and timing-seam
+checks pass. Targeted `ty` checks pass for all touched Python modules. Full
+`ty check` remains a pre-existing Windows/platform failure in unrelated scripts
+and tests (`uvloop`, `fcntl`, `os.fork`, `os.killpg`). The change validates with
+OpenSpec strict change validation. Full repository spec validation still reports
+existing long-requirement warnings. Hosted CI and a production Docker
 deployment are outside this local workspace and remain pending review.
+
+The isolated image build succeeded as
+`liminode/codex-lb:1.25.0-beta.9-limi.1` with digest
+`sha256:68d1aabe0a24a54ebedad9f9e757cd00d41b657d98c856a440c8d82256ea7b3d`.
+An isolated container smoke test admitted an active sole hard owner in bounded
+backoff. The running production container was not restarted or replaced.
 
 ## Build, test, and rollback
 
