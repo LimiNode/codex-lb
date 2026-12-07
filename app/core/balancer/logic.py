@@ -162,6 +162,7 @@ class SelectionResult:
 
 
 USAGE_LIMIT_REACHED = "usage_limit_reached"
+TRANSIENT_BACKOFF = "transient_backoff"
 
 
 def pool_usage_exhaustion(
@@ -240,6 +241,13 @@ def pool_usage_exhaustion(
         error_code=USAGE_LIMIT_REACHED,
         resets_at=resets_at,
     )
+
+
+def _transient_backoff_deadline(state: AccountState) -> float | None:
+    if state.error_count < ERROR_BACKOFF_THRESHOLD or state.last_error_at is None:
+        return None
+    backoff = min(300, 30 * (2 ** (state.error_count - ERROR_BACKOFF_THRESHOLD)))
+    return state.last_error_at + backoff
 
 
 @dataclass(frozen=True, slots=True)
@@ -639,6 +647,19 @@ def select_account(
             and state.account_id not in in_error_backoff_ids
             for state in all_states
         )
+        if in_error_backoff and len(in_error_backoff) == len(all_states) == 1 and not hard_owner_pool:
+            deadlines = [
+                deadline for state in in_error_backoff if (deadline := _transient_backoff_deadline(state)) is not None
+            ]
+            if deadlines:
+                resets_at = int(min(deadlines))
+                wait_seconds = max(0.0, min(deadlines) - current)
+                return SelectionResult(
+                    None,
+                    f"Transient account backoff is active. Try again in {max(1, int(wait_seconds + 0.999))}s",
+                    error_code=TRANSIENT_BACKOFF,
+                    resets_at=resets_at,
+                )
         # Both clauses above answer one question -- "is this pool empty for a
         # reason other than the backoff?" -- by inspecting the *other*
         # accounts. A resolved hard continuity owner has none: the caller

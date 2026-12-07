@@ -975,6 +975,23 @@ def test_select_account_does_not_misclassify_transient_backoff_as_usage_exhausti
     assert result.error_code is None
 
 
+def test_select_account_reports_single_transient_backoff_deadline():
+    now = 1_700_000_000.0
+    state = AccountState(
+        "transient",
+        AccountStatus.ACTIVE,
+        error_count=3,
+        last_error_at=now,
+    )
+
+    result = select_account([state], now=now + 1.0)
+
+    assert result.account is None
+    assert result.error_code == "transient_backoff"
+    assert result.resets_at == int(now + 30.0)
+    assert result.error_message == "Transient account backoff is active. Try again in 29s"
+
+
 def test_select_account_does_not_report_ignored_standard_quota_as_pool_exhaustion():
     now = 1_700_000_000.0
     state = AccountState("quota", AccountStatus.QUOTA_EXCEEDED, reset_at=int(now + 3600))

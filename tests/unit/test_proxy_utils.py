@@ -1418,6 +1418,17 @@ def test_account_selection_recovery_sleep_ignores_generic_no_available_accounts(
     assert _account_selection_recovery_sleep_seconds(selection) is None
 
 
+def test_account_selection_recovery_sleep_honors_transient_backoff_deadline():
+    selection = AccountSelection(
+        account=None,
+        error_message="Transient account backoff is active. Try again in 29s",
+        error_code="transient_backoff",
+        resets_at=1_700_000_030,
+    )
+
+    assert _account_selection_recovery_sleep_seconds(selection) == 29.0
+
+
 @pytest.mark.parametrize(
     "message",
     [

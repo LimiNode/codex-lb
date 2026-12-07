@@ -435,6 +435,58 @@ async def test_unbound_sole_account_respects_transient_backoff(selection_cache: 
 
 
 @pytest.mark.asyncio
+async def test_unbound_sole_account_reports_transient_backoff_deadline(
+    selection_cache: AccountSelectionCache,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    account = _account("contract-only-backed-off-deadline")
+    balancer, _, _, _ = _balancer([account], selection_cache)
+    now = time.time()
+    balancer._runtime[account.id] = load_balancer_module.RuntimeState(
+        error_count=3,
+        last_error_at=now - 1.0,
+    )
+    degraded_reasons: list[str] = []
+    monkeypatch.setattr(load_balancer_module, "set_degraded", degraded_reasons.append)
+
+    selected = await balancer.select_account()
+
+    assert selected.account is None
+    assert selected.error_code == "transient_backoff"
+    assert selected.resets_at is not None
+    assert selected.error_message is not None
+    assert "Transient account backoff is active" in selected.error_message
+    assert degraded_reasons == []
+
+
+@pytest.mark.asyncio
+async def test_unbound_sole_account_backoff_is_built_by_error_handling(
+    selection_cache: AccountSelectionCache,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    account = _account("contract-overload-built-backoff")
+    balancer, _, _, _ = _balancer([account], selection_cache)
+    degraded_reasons: list[str] = []
+    monkeypatch.setattr(load_balancer_module, "set_degraded", degraded_reasons.append)
+
+    for _ in range(3):
+        await balancer.record_error_backoff(account)
+
+    selected = await balancer.select_account()
+
+    assert selected.account is None
+    assert selected.error_code == "transient_backoff"
+    assert selected.resets_at is not None
+    assert degraded_reasons == []
+
+    balancer._runtime[account.id].last_error_at = time.time() - 31.0
+    recovered = await balancer.select_account()
+
+    assert recovered.account is not None
+    assert recovered.account.id == account.id
+
+
+@pytest.mark.asyncio
 async def test_proven_sticky_owner_in_transient_backoff_is_still_admitted(
     selection_cache: AccountSelectionCache,
 ) -> None:
