@@ -42,8 +42,10 @@ and unbound paths. Soft sticky routing is intentionally unchanged.
 Read-only inspection of the running `codex-lb` container confirms image
 `ghcr.io/soju06/codex-lb:1.25.0-beta.9`, two configured accounts, one `active`
 and one `paused`, and no database writes. Over the last seven days the
-request-log database contains 1,337 `server_is_overloaded` failures and 344
-`no_accounts` failures. Around 09:29 UTC on 7 December, five consecutive
+request-log database contains approximately 1.3k `server_is_overloaded` failures
+and 344 `no_accounts` failures in the rolling seven-day window (read at
+13:58 UTC). The overload count changes as the window advances. Around 09:29 UTC
+on 7 December, five consecutive
 `no_accounts` failures occurred for `prompt_cache` requests with
 `sticky_key_source=thread_header` after repeated overloads on the same active
 account. The paused account was not used. This evidence supports the
@@ -85,6 +87,13 @@ and tests (`uvloop`, `fcntl`, `os.fork`, `os.killpg`). The change validates with
 OpenSpec strict change validation. Full repository spec validation still reports
 existing long-requirement warnings. Hosted CI and a production Docker
 deployment are outside this local workspace and remain pending review.
+
+The requested full unit/simulation command is not green on this Windows host.
+The initial collection attempt failed because four unrelated test modules use
+the host `cp1251` default against UTF-8 JSON or Unix-only `uvloop`/`fcntl`.
+After excluding those platform-only collection failures, 1,846 tests passed
+and one unrelated timing-sensitive startup-probe test failed at its 100 ms
+Windows deadline. The focused 414-test selection suite is unaffected.
 
 The isolated image build succeeded as
 `liminode/codex-lb:1.25.0-beta.9-limi.1` with digest
