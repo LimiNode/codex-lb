@@ -41,3 +41,10 @@ The release-based branch has focused tests passing. Linux hosted CI,
 HTTP/SSE/WebSocket integration qualification, concurrency load profiles, and a
 release-based Docker rollback check remain pending and keep the result at
 `HOLD — ADDITIONAL EVIDENCE REQUIRED`.
+
+The release-based image build succeeded as
+`liminode/codex-lb:1.25.0-beta.9-limi.2` with image digest
+`sha256:c864c8d420f831998e46c74fe5b956c62ee327acd79222c0a714f8446d58dc0f`.
+The image smoke test passed the ordinary-backoff deadline assertion. The
+upstream `soju06/codex-lb:1.25.0-beta.9` image was not present locally, so an
+image-level rollback comparison remains pending.
