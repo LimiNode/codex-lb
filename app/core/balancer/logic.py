@@ -654,6 +654,14 @@ def select_account(
             if deadlines:
                 resets_at = int(min(deadlines))
                 wait_seconds = max(0.0, min(deadlines) - current)
+                logger.warning(
+                    "Account selection blocked by transient backoff candidates=%d backoff_candidates=%d "
+                    "resets_at=%d wait_seconds=%.0f",
+                    len(all_states),
+                    len(in_error_backoff),
+                    resets_at,
+                    wait_seconds,
+                )
                 return SelectionResult(
                     None,
                     f"Transient account backoff is active. Try again in {max(1, int(wait_seconds + 0.999))}s",
