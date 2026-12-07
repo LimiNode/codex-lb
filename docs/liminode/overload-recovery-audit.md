@@ -1,0 +1,43 @@
+# Overload recovery audit — release-based corrective pass
+
+## Identity
+
+The audited release is `v1.25.0-beta.9^{commit}` at
+`69f128afcbc616d9f8e924ca6583f7031d75cf82`. The tag object is
+`2b357879d5bbdf25a7a200d61c70432d755bed72`. The previous Draft PR baseline
+`e1edb7612a6752ed065e5330eb5496d54decb8c5` is 116 commits newer and is not used
+for this corrective release branch.
+
+The normative requirements are in
+[recover-ordinary-transient-backoff-beta9](../../openspec/changes/recover-ordinary-transient-backoff-beta9/).
+
+## Findings
+
+The hard-owner patch from PR #2486 remains useful and is carried separately.
+The ordinary production path had a different failure. `_selectable_accounts`
+removed paused accounts before selection. With one active account in transient
+backoff, the selector saw one backoff candidate, no hard-blocked sibling, and
+returned generic `No available accounts`. The load balancer then entered
+degraded mode for an ordinary request.
+
+## Corrective behavior
+
+The canonical selector now returns `transient_backoff` with the nearest local
+deadline when exactly one ordinary candidate is in active transient backoff.
+It does not admit that account early, reset counters, remove pauses, or bypass
+quota and credential gates. Existing bounded transport recovery parses the
+retry hint and performs a later selection after the deadline. The deadline is
+also preserved in the external error envelope.
+
+## Regression evidence
+
+Selector tests cover the exact deadline and preserve the hard-owner exception.
+LoadBalancer contract tests form the state by calling
+`record_error_backoff` three times, reproduce the ordinary single-active plus
+paused topology, verify that degraded mode is not entered, and then advance the
+runtime timestamp beyond the deadline to prove recovery without restart.
+
+The release-based branch has focused tests passing. Linux hosted CI,
+HTTP/SSE/WebSocket integration qualification, concurrency load profiles, and a
+release-based Docker rollback check remain pending and keep the result at
+`HOLD — ADDITIONAL EVIDENCE REQUIRED`.

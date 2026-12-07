@@ -1,0 +1,31 @@
+## Why
+
+In the released `v1.25.0-beta.9`, administrative filtering removes paused
+accounts before canonical selection. When the remaining active account is in
+transient error backoff, the selector returns generic `No available accounts`
+and the service enters degraded mode. This hides the local recovery deadline
+and makes ordinary first-turn requests indistinguishable from a permanently
+empty pool.
+
+The hard-owner fix is a separate continuity contract. Ordinary pools must keep
+their backoff safety and use a bounded retry path instead of admitting the
+account on every request.
+
+## What Changes
+
+- Base the corrective branch on the actual release commit
+  `69f128afcbc616d9f8e924ca6583f7031d75cf82`.
+- Return a typed `transient_backoff` selection failure with the nearest local
+  retry deadline when a sole ordinary candidate is in transient backoff.
+- Preserve hard status, quota, credentials, model scope, API-key scope, caps,
+  and continuity restrictions.
+- Keep the existing transport recovery loop able to wait for the deadline and
+  select again after the backoff expires.
+- Add full LoadBalancer regressions proving the state is produced by repeated
+  error handling, does not mark degraded mode, and recovers after expiry.
+
+## Impact
+
+No account is admitted during the active ordinary backoff. The response carries
+the reason and deadline so clients and existing bounded transport recovery can
+retry safely. No schema or production deployment changes are included.
