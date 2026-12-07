@@ -8,6 +8,10 @@ The audited release is `v1.25.0-beta.9^{commit}` at
 `e1edb7612a6752ed065e5330eb5496d54decb8c5` is 116 commits newer and is not used
 for this corrective release branch.
 
+The beta.9 migration head is `20260913_000000_add_oidc_provider_flow`. The
+newer PR #1 baseline contains later SCIM/subscription-overflow migrations, so
+its image and rollback path are not interchangeable with this release branch.
+
 The normative requirements are in
 [recover-ordinary-transient-backoff-beta9](../../openspec/changes/recover-ordinary-transient-backoff-beta9/).
 
