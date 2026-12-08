@@ -41,10 +41,10 @@ LoadBalancer contract tests form the state by calling
 paused topology, verify that degraded mode is not entered, and then advance the
 runtime timestamp beyond the deadline to prove recovery without restart.
 
-The release-based branch has focused tests passing. Linux hosted CI,
-HTTP/SSE/WebSocket integration qualification, concurrency load profiles, and a
-release-based Docker rollback check remain pending and keep the result at
-`HOLD — ADDITIONAL EVIDENCE REQUIRED`.
+The release-based branch has focused tests passing. HTTP/SSE/WebSocket
+integration subsets pass locally, and the deterministic concurrency artifact is
+available below. Linux hosted CI and real upstream load profiles remain
+unavailable, so the result stays at `HOLD — ADDITIONAL EVIDENCE REQUIRED`.
 
 R2 adds the real two-account topology regression with one `PAUSED` and one
 `ACTIVE` account, forms the active account's state through repeated
@@ -63,14 +63,28 @@ clients. The generic beta.9 no-deadline model polls once per second and reaches
 or evidence from real upstream traffic.
 
 The final release-based image build succeeded as
-`liminode/codex-lb:1.25.0-beta.9-ln.3` with image ID and manifest digest
-`sha256:1b3d4b95a262f7f6942f9fe8619f8514165a3eb725b6c061e06ff2d4364ade11`.
-OCI labels identify revision `ce6e49a1`. The SHA-256 of
+`liminode/codex-lb:1.25.0-beta.9-ln.3` from HEAD `e9154248`. Its local image
+ID is `sha256:949a28c9278a05c33bc884cf87fd5063d072dcecd40989066b7d11ead3857f56`.
+Docker reports the same value as the local `RepoDigest`; no registry manifest
+exists because this image was not pushed. OCI labels identify revision
+`e9154248`, version `1.25.0-beta.9-ln.3`, and source
+`https://github.com/LimiNode/codex-lb/tree/e9154248`. The SHA-256 of
 `/app/app/core/balancer/logic.py` inside the image matches the checkout at
 `8c2c332d74cd7fedece93b9051d2c1db3622696030030eb82723aac08f4316d1`.
-The image smoke test passed the fractional-deadline assertion. The upstream
-`soju06/codex-lb:1.25.0-beta.9` image was not present locally, so an
-image-level rollback comparison remains pending.
+The image smoke test passed the fractional-deadline assertion.
+
+The running official beta.9 image is available locally as
+`ghcr.io/soju06/codex-lb:1.25.0-beta.9`, with image ID and manifest digest
+`sha256:093344377e618acab906a36a4ed23d23e4b2f0fd2882e38df545b170d4278832`.
+Its revision label is the release commit and its source hash is
+`8bf6db97c8bbd35e385cb957e7e45229a50411756b0d4a8ebaf6d3a1bfca4d53`.
+The Docker Hub alias could not be pulled, but the locally cached GHCR image
+provides the published release artifact for this comparison. An isolated
+SQLite state was upgraded with the official image, passed through the
+candidate image, and opened again with the official image. The Alembic head
+remained `20260913_000000_add_oidc_provider_flow`, and seeded account and
+sticky-session rows survived both transitions. This is an image and migration
+compatibility check, not a production rollback.
 
 GitHub Actions reports zero registered workflows for the fork, so no hosted
 workflow run can be started from this repository. This is recorded as an

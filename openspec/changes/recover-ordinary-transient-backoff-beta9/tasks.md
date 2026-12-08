@@ -13,8 +13,9 @@
 - [x] 2.2 Run lint, format, architecture, and targeted type checks.
 - [x] 2.3 Validate this OpenSpec change strictly.
 - [ ] 2.4 Run hosted CI and Linux transport/load qualification.
-- [ ] 2.5 Build the release-based Docker image and verify rollback against the
-      actual beta.9 image.
+- [x] 2.5 Build the release-based Docker image and verify rollback against the
+      actual locally cached beta.9 image in isolated SQLite state. Published
+      registry pull from Docker Hub remains unavailable.
 
 ## R3 qualification
 
@@ -25,5 +26,6 @@
 - [x] 3.3 Run local HTTP/SSE/WebSocket transient-retry integration subsets.
 - [x] 3.4 Produce deterministic 1/4/8/16/32 mock-upstream qualification data.
 - [ ] 3.5 Run hosted Linux CI and real transport/load qualification.
-- [ ] 3.6 Verify image-level rollback against the published beta.9 image or
-      an isolated baseline built from the release commit.
+- [x] 3.6 Verify image-level rollback against the locally cached published
+      beta.9 image with an isolated account/sticky-session state. No production
+      container or volume was touched.
