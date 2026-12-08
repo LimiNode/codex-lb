@@ -15,3 +15,15 @@
 - [ ] 2.4 Run hosted CI and Linux transport/load qualification.
 - [ ] 2.5 Build the release-based Docker image and verify rollback against the
       actual beta.9 image.
+
+## R3 qualification
+
+- [x] 3.1 Unify eligibility, deadline, fallback-candidate, and `resets_at`
+      backoff calculations and add exact-boundary tests.
+- [x] 3.2 Add OCI revision/version/source labels and verify the final image
+      source hash against the checkout.
+- [x] 3.3 Run local HTTP/SSE/WebSocket transient-retry integration subsets.
+- [x] 3.4 Produce deterministic 1/4/8/16/32 mock-upstream qualification data.
+- [ ] 3.5 Run hosted Linux CI and real transport/load qualification.
+- [ ] 3.6 Verify image-level rollback against the published beta.9 image or
+      an isolated baseline built from the release commit.

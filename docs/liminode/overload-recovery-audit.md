@@ -52,8 +52,6 @@ R2 adds the real two-account topology regression with one `PAUSED` and one
 recovery after the resulting 120-second deadline. Boundary tests cover
 fractional timestamps and the 300-second cap. A hard-owner stream-cap control
 proves the ownership exception does not bypass local concurrency admission.
-The focused selector/transport suite currently passes 44 tests.
-
 Transport integration qualification on this checkout passes 46 transient-retry
 streaming tests, 11 WebSocket retry/overload tests, and 9 HTTP bridge
 retry/overload tests. The deterministic mock-upstream concurrency artifact is
@@ -64,9 +62,16 @@ clients. The generic beta.9 no-deadline model polls once per second and reaches
 31 attempts per client. This is a qualification model, not a hosted load test
 or evidence from real upstream traffic.
 
-The release-based image build succeeded as
-`liminode/codex-lb:1.25.0-beta.9-limi.2` with image digest
-`sha256:c864c8d420f831998e46c74fe5b956c62ee327acd79222c0a714f8446d58dc0f`.
-The image smoke test passed the ordinary-backoff deadline assertion. The
-upstream `soju06/codex-lb:1.25.0-beta.9` image was not present locally, so an
+The final release-based image build succeeded as
+`liminode/codex-lb:1.25.0-beta.9-ln.3` with image ID and manifest digest
+`sha256:1b3d4b95a262f7f6942f9fe8619f8514165a3eb725b6c061e06ff2d4364ade11`.
+OCI labels identify revision `ce6e49a1`. The SHA-256 of
+`/app/app/core/balancer/logic.py` inside the image matches the checkout at
+`8c2c332d74cd7fedece93b9051d2c1db3622696030030eb82723aac08f4316d1`.
+The image smoke test passed the fractional-deadline assertion. The upstream
+`soju06/codex-lb:1.25.0-beta.9` image was not present locally, so an
 image-level rollback comparison remains pending.
+
+GitHub Actions reports zero registered workflows for the fork, so no hosted
+workflow run can be started from this repository. This is recorded as an
+external qualification blocker rather than represented as a passing CI result.
