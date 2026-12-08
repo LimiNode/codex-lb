@@ -487,6 +487,69 @@ async def test_unbound_sole_account_backoff_is_built_by_error_handling(
 
 
 @pytest.mark.asyncio
+async def test_paused_plus_active_topology_reports_transient_backoff_and_recovers(
+    selection_cache: AccountSelectionCache,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    paused = _account("contract-paused-topology")
+    paused.status = AccountStatus.PAUSED
+    active = _account("contract-active-topology")
+    balancer, _, _, _ = _balancer([paused, active], selection_cache)
+    degraded_reasons: list[str] = []
+    monkeypatch.setattr(load_balancer_module, "set_degraded", degraded_reasons.append)
+
+    for _ in range(3):
+        await balancer.record_error_backoff(active)
+
+    selected = await balancer.select_account()
+
+    assert selected.account is None
+    assert selected.error_code == "transient_backoff"
+    assert selected.resets_at is not None
+    assert paused.status == AccountStatus.PAUSED
+    assert degraded_reasons == []
+
+    balancer._runtime[active.id].last_error_at = time.time() - 121.0
+    recovered = await balancer.select_account()
+
+    assert recovered.account is not None
+    assert recovered.account.id == active.id
+    assert paused.status == AccountStatus.PAUSED
+
+
+@pytest.mark.asyncio
+async def test_hard_owner_backoff_does_not_bypass_stream_cap(
+    selection_cache: AccountSelectionCache,
+) -> None:
+    owner = _account("contract-hard-owner-cap")
+    alternate = _account("contract-hard-owner-cap-alternate")
+    balancer, _, _, _ = _balancer([owner, alternate], selection_cache)
+    balancer._runtime[owner.id] = load_balancer_module.RuntimeState(
+        error_count=5,
+        last_error_at=time.time() - 1.0,
+    )
+
+    first = await balancer.select_account(
+        required_account_id=owner.id,
+        required_continuity_owner=True,
+        lease_kind="stream",
+        concurrency_caps=_CONCURRENCY_CAPS,
+    )
+    second = await balancer.select_account(
+        required_account_id=owner.id,
+        required_continuity_owner=True,
+        lease_kind="stream",
+        concurrency_caps=_CONCURRENCY_CAPS,
+    )
+
+    assert first.account is not None
+    assert first.account.id == owner.id
+    assert second.account is None
+    assert second.error_code == "account_stream_cap"
+    await balancer.release_account_lease(first.lease)
+
+
+@pytest.mark.asyncio
 async def test_proven_sticky_owner_in_transient_backoff_is_still_admitted(
     selection_cache: AccountSelectionCache,
 ) -> None:

@@ -652,7 +652,7 @@ def select_account(
                 deadline for state in in_error_backoff if (deadline := _transient_backoff_deadline(state)) is not None
             ]
             if deadlines:
-                resets_at = int(min(deadlines))
+                resets_at = math.ceil(min(deadlines))
                 wait_seconds = max(0.0, min(deadlines) - current)
                 logger.warning(
                     "Account selection blocked by transient backoff candidates=%d backoff_candidates=%d "
@@ -684,12 +684,12 @@ def select_account(
             or (in_error_backoff and hard_blocked_exists)
             or (in_error_backoff and hard_owner_pool)
         ):
-
-            def _backoff_expires_at(s: AccountState) -> float:
-                backoff = min(300, 30 * (2 ** (s.error_count - ERROR_BACKOFF_THRESHOLD)))
-                return (s.last_error_at or 0.0) + backoff
-
-            available.append(min(in_error_backoff, key=_backoff_expires_at))
+            available.append(
+                min(
+                    in_error_backoff,
+                    key=lambda state: _transient_backoff_deadline(state) or float("inf"),
+                )
+            )
             if traffic_class == TRAFFIC_CLASS_OPPORTUNISTIC:
                 opportunistic_available, reason = _filter_opportunistic_candidates(available, current)
                 if not opportunistic_available:
