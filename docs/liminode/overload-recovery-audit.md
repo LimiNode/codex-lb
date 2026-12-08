@@ -52,6 +52,7 @@ R2 adds the real two-account topology regression with one `PAUSED` and one
 recovery after the resulting 120-second deadline. Boundary tests cover
 fractional timestamps and the 300-second cap. A hard-owner stream-cap control
 proves the ownership exception does not bypass local concurrency admission.
+The focused selector/transport suite currently passes 44 tests.
 
 The release-based image build succeeded as
 `liminode/codex-lb:1.25.0-beta.9-limi.2` with image digest
