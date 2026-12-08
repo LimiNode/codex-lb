@@ -54,6 +54,16 @@ fractional timestamps and the 300-second cap. A hard-owner stream-cap control
 proves the ownership exception does not bypass local concurrency admission.
 The focused selector/transport suite currently passes 44 tests.
 
+Transport integration qualification on this checkout passes 46 transient-retry
+streaming tests, 11 WebSocket retry/overload tests, and 9 HTTP bridge
+retry/overload tests. The deterministic mock-upstream concurrency artifact is
+stored in [overload-recovery-qualification.json](overload-recovery-qualification.json).
+It models one active plus one paused account and a 30-second recovery. With
+deadline-aware retry, amplification is 2 attempts per client across 1/4/8/16/32
+clients. The generic beta.9 no-deadline model polls once per second and reaches
+31 attempts per client. This is a qualification model, not a hosted load test
+or evidence from real upstream traffic.
+
 The release-based image build succeeded as
 `liminode/codex-lb:1.25.0-beta.9-limi.2` with image digest
 `sha256:c864c8d420f831998e46c74fe5b956c62ee327acd79222c0a714f8446d58dc0f`.
