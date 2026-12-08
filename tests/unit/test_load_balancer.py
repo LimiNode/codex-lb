@@ -1022,6 +1022,24 @@ def test_select_account_caps_transient_backoff_deadline():
     assert result.resets_at == int(now + 300)
 
 
+def test_select_account_recovers_only_at_the_exact_backoff_deadline():
+    last_error_at = 1_700_000_000.25
+    deadline = last_error_at + 30.0
+
+    before = select_account(
+        [AccountState("before", AccountStatus.ACTIVE, error_count=3, last_error_at=last_error_at)],
+        now=deadline - 0.001,
+    )
+    at_deadline = select_account(
+        [AccountState("at", AccountStatus.ACTIVE, error_count=3, last_error_at=last_error_at)],
+        now=deadline,
+    )
+
+    assert before.error_code == "transient_backoff"
+    assert at_deadline.account is not None
+    assert at_deadline.account.account_id == "at"
+
+
 def test_select_account_does_not_report_ignored_standard_quota_as_pool_exhaustion():
     now = 1_700_000_000.0
     state = AccountState("quota", AccountStatus.QUOTA_EXCEEDED, reset_at=int(now + 3600))

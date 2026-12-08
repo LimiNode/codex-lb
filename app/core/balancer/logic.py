@@ -610,9 +610,9 @@ def select_account(
             state.error_count = 0
         if state.cooldown_until and current < state.cooldown_until:
             continue
-        if state.error_count >= ERROR_BACKOFF_THRESHOLD:
-            backoff = min(300, 30 * (2 ** (state.error_count - ERROR_BACKOFF_THRESHOLD)))
-            if state.last_error_at and current - state.last_error_at < backoff:
+        backoff_deadline = _transient_backoff_deadline(state)
+        if backoff_deadline is not None:
+            if current < backoff_deadline:
                 in_error_backoff.append(state)
                 continue
             # Error backoff expired — reset error state so recovery is
