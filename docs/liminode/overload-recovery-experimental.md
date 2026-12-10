@@ -7,6 +7,9 @@ mock upstream. The mock exposes HTTP 503/200, SSE, WebSocket, delayed
 cancellation, and recovery responses. No database, credential, or real OpenAI
 endpoint is used.
 
+The normative routing contract is in
+[the account-routing change spec](../../openspec/changes/recover-ordinary-transient-backoff-beta9/specs/account-routing/spec.md).
+
 The harness source is
 [experimental_overload.py](../../scripts/qualification/experimental_overload.py).
 The arithmetic output from
