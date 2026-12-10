@@ -29,18 +29,30 @@ NOT enter global degraded mode solely for this temporary local state.
 - **THEN** global degraded state is not entered
 - **AND** the error preserves the retry deadline for transport recovery
 
-### Requirement: Proven hard owners may use bounded backoff fallback
+### Requirement: Proven hard owners remain bound during transient backoff
 
-When a caller has proven hard continuity ownership and the owner is the sole
-candidate, selection MAY use the existing bounded backoff fallback. This
-exception MUST NOT apply to ordinary account restrictions or single-account
-routing and MUST preserve persisted eligibility gates.
+When ownership restricts a request to one account and that account otherwise
+qualifies for admission but is inside local transient error backoff, selection
+MUST return `transient_backoff` with the owner's retry deadline. The request
+MUST NOT be dispatched upstream during the active backoff, and ownership MUST
+remain bound to that account. The transport MUST preserve the retry deadline
+on a terminal transient-backoff error and MUST apply its existing request
+budget to any wait before re-selection.
 
-#### Scenario: Hard owner remains available during local backoff
+#### Scenario: Hard-owner requests wait on the same account
 
 - **GIVEN** a proven hard continuity owner is active and in transient backoff
-- **WHEN** selection runs with the hard-owner pool
-- **THEN** the owner is returned without clearing its error counters
+- **WHEN** a request selects its required owner before the retry deadline
+- **THEN** selection returns `transient_backoff` and `resets_at`
+- **AND** no account lease is assigned and no alternate account is selected
+- **AND** any existing ownership binding is retained
+
+#### Scenario: The retry deadline restores the same owner
+
+- **GIVEN** selection returned a transient deadline for a proven owner
+- **WHEN** the request re-selects at or after the deadline within its budget
+- **THEN** the original owner is eligible for normal admission
+- **AND** selection still enforces account concurrency limits
 
 #### Scenario: Persistent hard restriction still fails closed
 

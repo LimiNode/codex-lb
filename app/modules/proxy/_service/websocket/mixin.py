@@ -26,6 +26,7 @@ from app.core.balancer import (
     RoutingStrategy,
     failover_decision,
 )
+from app.core.balancer.logic import TRANSIENT_BACKOFF
 from app.core.balancer.types import ClassifiedFailure, UpstreamError
 from app.core.clients.files import create_file as core_create_file  # noqa: F401
 from app.core.clients.files import finalize_file as core_finalize_file  # noqa: F401
@@ -4062,15 +4063,18 @@ class _WebSocketMixin:
         if account:
             request_state.websocket_stream_lease = selection.lease
             return account
+        transient_backoff = selection.error_code == TRANSIENT_BACKOFF
         durable_capability_pool_missing = bool(
             require_security_work_authorized
             and request_state.durable_capability_lineage_required
             and not require_preferred_account
+            and not transient_backoff
             and not _facade()._is_local_account_cap_code(selection.error_code)
         )
         if (
             defer_no_account_error
             and not durable_capability_pool_missing
+            and not transient_backoff
             and not _facade()._is_local_account_cap_code(selection.error_code)
         ):
             _facade().logger.warning(
@@ -4099,7 +4103,7 @@ class _WebSocketMixin:
             )
             return None
         if require_preferred_account and preferred_account_id is not None:
-            if _facade()._is_local_account_cap_code(error_code):
+            if transient_backoff or _facade()._is_local_account_cap_code(error_code):
                 status_code, error_payload = selection_failure_response(selection)
                 await proxy._emit_websocket_connect_failure(
                     websocket,

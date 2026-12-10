@@ -15,6 +15,7 @@ from typing import Any, Final, Literal, Mapping, TypeVar, cast
 from urllib.parse import urlparse
 
 from app.core import shutdown as shutdown_state
+from app.core.balancer.logic import TRANSIENT_BACKOFF
 from app.core.balancer.rendezvous_hash import select_node
 from app.core.clients.files import create_file as core_create_file  # noqa: F401
 from app.core.clients.files import finalize_file as core_finalize_file  # noqa: F401
@@ -3446,7 +3447,7 @@ def _http_bridge_reconnect_selection_failure(
     selection: Any,
     required_preferred_account_id: str | None,
 ) -> ProxyResponseError:
-    if required_preferred_account_id is not None:
+    if required_preferred_account_id is not None and selection.error_code != TRANSIENT_BACKOFF:
         return _http_bridge_previous_response_owner_unavailable_error()
     status_code, error_payload = selection_failure_response(selection)
     return ProxyResponseError(status_code, error_payload)

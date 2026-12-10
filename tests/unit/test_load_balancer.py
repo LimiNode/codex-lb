@@ -993,7 +993,7 @@ def test_select_account_reports_single_transient_backoff_deadline():
 
 
 def test_select_account_rounds_fractional_backoff_deadline_up():
-    now = 1_700_000_000.25
+    now = 1_700_000_000.0005
     state = AccountState(
         "transient",
         AccountStatus.ACTIVE,
@@ -1001,10 +1001,11 @@ def test_select_account_rounds_fractional_backoff_deadline_up():
         last_error_at=now,
     )
 
-    result = select_account([state], now=now + 1.0)
+    result = select_account([state], now=1_700_000_001.0)
 
     assert result.error_code == "transient_backoff"
     assert result.resets_at == 1_700_000_031
+    assert result.error_message == "Transient account backoff is active. Try again in 30s"
 
 
 def test_select_account_caps_transient_backoff_deadline():
@@ -4453,35 +4454,7 @@ def test_error_backoff_does_not_reset_when_still_active():
     assert state.error_count == 5
 
 
-def test_hard_owner_pool_admits_sole_backed_off_owner():
-    """A hard continuity owner has no sibling to fail over to.
-
-    Both existing fallback clauses ask whether the pool is empty for a reason
-    other than the backoff, and both answer by inspecting the *other*
-    accounts. A pool narrowed to the resolved owner has none, so without
-    ``hard_owner_pool`` the owner's own transient backoff fails the turn.
-    """
-    now = 1_700_000_000.0
-    owner = AccountState(
-        "owner",
-        AccountStatus.ACTIVE,
-        used_percent=5.0,
-        error_count=5,
-        last_error_at=now - 60,
-    )
-
-    result = select_account([owner], now=now, hard_owner_pool=True)
-
-    assert result.account is not None
-    assert result.account.account_id == "owner"
-    # The backoff is honoured rather than cleared: the owner is admitted
-    # because it is the only candidate, and its counters survive for the next
-    # selection.
-    assert owner.error_count == 5
-    assert owner.last_error_at == now - 60
-
-
-def test_hard_owner_pool_still_fails_closed_on_persisted_unavailability():
+def test_sole_paused_account_does_not_report_transient_backoff():
     now = 1_700_000_000.0
     owner = AccountState(
         "owner",
@@ -4491,12 +4464,13 @@ def test_hard_owner_pool_still_fails_closed_on_persisted_unavailability():
         last_error_at=now - 60,
     )
 
-    result = select_account([owner], now=now, hard_owner_pool=True)
+    result = select_account([owner], now=now)
 
     assert result.account is None
+    assert result.error_code != "transient_backoff"
 
 
-def test_hard_owner_pool_does_not_change_multi_account_selection():
+def test_healthy_sibling_remains_eligible_when_peer_is_in_backoff():
     now = 1_700_000_000.0
     backed_off = AccountState(
         "backed_off",
@@ -4507,7 +4481,7 @@ def test_hard_owner_pool_does_not_change_multi_account_selection():
     )
     healthy = AccountState("healthy", AccountStatus.ACTIVE, used_percent=50.0)
 
-    result = select_account([backed_off, healthy], now=now, hard_owner_pool=True)
+    result = select_account([backed_off, healthy], now=now)
 
     assert result.account is not None
     assert result.account.account_id == "healthy"

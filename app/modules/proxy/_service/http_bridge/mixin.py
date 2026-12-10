@@ -2215,7 +2215,7 @@ class _HTTPBridgeMixin(
                 except BaseException:
                     complete_failed_handoff()
                     raise
-                if should_retry_selection:
+                if should_retry_selection and self._remaining_budget_seconds(deadline) > 0:
                     excluded_account_ids.update(request_state.excluded_account_ids)
                     if required_preferred_account_id in excluded_account_ids:
                         complete_failed_handoff()

@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from typing import Protocol
 
+from app.core.balancer.logic import TRANSIENT_BACKOFF
 from app.core.errors import OpenAIErrorEnvelope, openai_error
 from app.core.resilience.overload import is_local_overload_error_code
 
 USAGE_LIMIT_REACHED = "usage_limit_reached"
-TRANSIENT_BACKOFF = "transient_backoff"
 
 
 class SelectionFailure(Protocol):
