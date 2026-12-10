@@ -6,6 +6,7 @@ from app.core.errors import OpenAIErrorEnvelope, openai_error
 from app.core.resilience.overload import is_local_overload_error_code
 
 USAGE_LIMIT_REACHED = "usage_limit_reached"
+TRANSIENT_BACKOFF = "transient_backoff"
 
 
 class SelectionFailure(Protocol):
@@ -33,6 +34,16 @@ def selection_failure_response(selection: SelectionFailure) -> tuple[int, OpenAI
                 code,
                 message,
                 error_type=USAGE_LIMIT_REACHED,
+                resets_at=selection.resets_at,
+            ),
+        )
+    if code == TRANSIENT_BACKOFF:
+        return (
+            503,
+            openai_error(
+                code,
+                message,
+                error_type="server_error",
                 resets_at=selection.resets_at,
             ),
         )
