@@ -3,6 +3,8 @@
 Use an owner-approved maintenance window. Keep a second PowerShell terminal
 independent of Codex Desktop open for recovery. The desktop client relies on
 the service being replaced.
+From that terminal, run `docker context show`, `docker version` and section 1
+before pausing the agents. Keep this runbook locally available there.
 
 The [isolated rehearsal](canary-rehearsal.log) used the pinned images and
 synthetic data. It checked drain, backup and restore, readiness in each
@@ -23,6 +25,10 @@ and WebSocket. A read-only sample of the last 100 request rows showed
 ACTIVE and one PAUSED account. The create/stream caps were 8/32, with an
 effective recovery reserve of 1. Capacity weighted was the earlier configuration
 in the audit.
+
+The [read-only preflight](canary-preflight.md) records the current launch
+configuration and comparable request counts. Refresh the baseline before
+the maintenance window.
 
 ## 1. Check the images and running configuration
 
@@ -62,11 +68,31 @@ if (@($original.Mounts).Count -ne 1 -or $mount.Name -ne $Volume -or
 if ($original.Config.Env -notcontains 'CODEX_LB_HTTP_RESPONSES_SESSION_BRIDGE_ENABLED=false') {
     throw 'The HTTP bridge setting differs from the verified configuration.'
 }
+$base = Invoke-Docker image inspect $OldImage | ConvertFrom-Json | Select-Object -First 1
+$candidate = Invoke-Docker image inspect $NewImage | ConvertFrom-Json | Select-Object -First 1
+$expectedEnv = @($base.Config.Env | Where-Object {
+    $_ -notlike 'CODEX_LB_HTTP_RESPONSES_SESSION_BRIDGE_ENABLED=*'
+}) + @('CODEX_LB_HTTP_RESPONSES_SESSION_BRIDGE_ENABLED=false')
+if (Compare-Object $expectedEnv @($original.Config.Env) -CaseSensitive) {
+    throw 'The container has different environment overrides.'
+}
+foreach ($key in @('Entrypoint','Cmd','User','WorkingDir','Healthcheck','StopSignal','ExposedPorts','Volumes')) {
+    $previous = ConvertTo-Json -InputObject $base.Config.$key -Depth 8 -Compress
+    foreach ($config in @($original.Config, $candidate.Config)) {
+        if ((ConvertTo-Json -InputObject $config.$key -Depth 8 -Compress) -cne $previous) {
+            throw "Check the launch setting $key against the pinned beta.9 image."
+        }
+    }
+}
 $runners = @(Invoke-Docker ps --filter "volume=$Volume" --format '{{.Names}}')
 if ($runners.Count -ne 1 -or $runners[0] -ne $Name) { throw 'Unexpected production volume users.' }
 $original.Mounts | Select-Object Name,Destination,Type,RW
-$original.HostConfig | Select-Object NetworkMode,RestartPolicy,PortBindings | ConvertTo-Json -Depth 5
-$original.Config.Env | ForEach-Object { ($_ -split '=', 2)[0] }
+$original.HostConfig | Select-Object NetworkMode,RestartPolicy,PortBindings,AutoRemove,
+    Privileged,ReadonlyRootfs,CapAdd,CapDrop,SecurityOpt,Memory,MemoryReservation,MemorySwap,
+    NanoCpus,CpuShares,CpuQuota,CpuPeriod,CpusetCpus,CpusetMems,PidsLimit,ShmSize,Ulimits,
+    Devices,DeviceRequests,Dns,DnsSearch,DnsOptions,ExtraHosts,Init,LogConfig |
+    ConvertTo-Json -Depth 6
+$original.NetworkSettings.Networks.PSObject.Properties.Name
 ```
 
 Compare the displayed parameters with the observed values above. If they
@@ -113,7 +139,8 @@ $ArchiveHash = (Get-FileHash -Algorithm SHA256 $Archive).Hash
 
 Keep the archive and inspect file together inside the restricted directory.
 The archive contains both the encrypted credentials and their decryption
-key. If backup fails while A is stopped, bring it back with
+key. Keep it local and outside Git and shared storage. If backup fails
+while A is stopped, bring it back with
 `Invoke-Docker start $Name` and defer the canary. If work outlives the drain
 deadline, resolve it with the operator before continuing. A committed drain
 takes a restart to clear.
@@ -152,7 +179,7 @@ function Test-Ready {
 }
 
 Invoke-Docker rename $Name $Parked
-$CanaryStart = (Get-Date).ToUniversalTime()
+$CanaryStart = [DateTimeOffset]::UtcNow
 Start-Instance $Name $NewImage $Volume
 $running = Invoke-Docker inspect $Name | ConvertFrom-Json | Select-Object -First 1
 if (-not $running.State.Running -or $running.Image -ne $NewImage) { throw 'Candidate did not start.' }
@@ -160,14 +187,26 @@ Test-Ready
 ```
 
 Compare dashboard account status, routing settings and sticky sessions
-with the baseline. Use the usual desktop client for a small first turn and
-its continuation, then resume normal work. Capture the start time, request
+with the baseline. Start one agent in the usual desktop client. Check a new
+turn and a continuation of an already saved session. Resume the remaining
+agents gradually. Capture the start time, request
 count and upstream overload count for both the baseline and canary windows.
 
 ```powershell
 $Since = $CanaryStart.ToString('o')
-docker logs --since $Since $Name 2>&1 |
-    Select-String 'server_is_overloaded|transient_backoff|resets_at|no_accounts|degraded|hard_affinity|continuity_owner|account_stream_cap|reclaimed stale account lease|budget exhausted'
+$Watch = 'server_is_overloaded|transient_backoff|resets_at|no_accounts|degraded|hard_affinity|continuity_owner|account_stream_cap|reclaimed stale account lease|budget exhausted'
+$Rows = @(docker logs --timestamps --since $Since $Name 2>&1)
+if ($LASTEXITCODE -ne 0) { throw 'Could not read the canary container logs.' }
+if ($Rows.Count -eq 0) {
+    # Docker Desktop can return an empty time-filtered slice while tail works.
+    $Rows = @(docker logs --timestamps --tail 10000 $Name 2>&1)
+    if ($LASTEXITCODE -ne 0) { throw 'Could not read the log fallback.' }
+    $Rows = @($Rows | Where-Object {
+        $time = ([string]$_ -split ' ', 2)[0]
+        $time -match '^\d{4}-' -and [DateTimeOffset]::Parse($time) -ge $CanaryStart
+    })
+}
+$Rows | Select-String $Watch
 ```
 
 Use dashboard Request Logs for request totals and outcomes over a comparable

@@ -1,5 +1,9 @@
 # R6 ordinary recovery qualification
 
+The [R7 cap diagnosis](cap-diagnosis.md) follows contenders to a terminal
+outcome on both beta.9 and ln.5. The [R7 operational snapshot](canary-preflight.md)
+records the current launch configuration and request baseline.
+
 ## Runtime identity
 
 | Runtime | OCI revision | Local image ID |
