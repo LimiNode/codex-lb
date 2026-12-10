@@ -8,6 +8,7 @@ from typing import Any, TypeVar, cast
 
 import anyio
 
+from app.core.balancer.logic import TRANSIENT_BACKOFF
 from app.core.balancer.types import UpstreamError
 from app.core.clients.files import create_file as core_create_file  # noqa: F401
 from app.core.clients.files import finalize_file as core_finalize_file  # noqa: F401
@@ -74,6 +75,7 @@ from app.modules.proxy._service.http_bridge.helpers import (
     _http_bridge_abandonment_may_settle_circuit,
     _http_bridge_denied_anchor_fence_current_map,
     _http_bridge_denied_anchor_fence_entry,
+    _http_bridge_dispatch_backoff_event,
     _http_bridge_durable_lease_ttl_seconds,
     _http_bridge_event_proves_upstream_liveness,
     _http_bridge_eventless_precreated_deadline,
@@ -3435,20 +3437,21 @@ class _HTTPBridgeUpstreamEventsMixin:
                     if status_request_state in session.pending_requests:
                         session.pending_requests.remove(status_request_state)
                         session.queued_request_count = max(0, session.queued_request_count - 1)
-                if is_http_bridge_account_neutral_replay(
-                    kind=session.key.affinity_kind,
-                    key=session.key.affinity_key,
-                ):
-                    _clear_websocket_request_error_overrides(status_request_state)
-                else:
-                    status_request_state.error_http_status_override = 502
-                    (
-                        _downstream_text,
-                        event_block,
-                        event,
-                        payload,
-                        event_type,
-                    ) = _build_stream_incomplete_terminal_event_for_request(status_request_state)
+                if status_request_state.error_code_override != TRANSIENT_BACKOFF:
+                    if is_http_bridge_account_neutral_replay(
+                        kind=session.key.affinity_kind,
+                        key=session.key.affinity_key,
+                    ):
+                        _clear_websocket_request_error_overrides(status_request_state)
+                    else:
+                        status_request_state.error_http_status_override = 502
+                        (
+                            _downstream_text,
+                            event_block,
+                            event,
+                            payload,
+                            event_type,
+                        ) = _build_stream_incomplete_terminal_event_for_request(status_request_state)
         elif wait_for_model_capacity_retry and status_request_state is not None and retry_error_code is not None:
             # Reserve the terminal request again before any await so a younger
             # submit cannot claim its queue slot while account health is being
@@ -3527,7 +3530,9 @@ class _HTTPBridgeUpstreamEventsMixin:
                     _relinquish_http_bridge_capacity_wait_ownership(
                         session, status_request_state, claimed_terminal_request_states
                     )
-                if retry_after_wait or not status_request_state.propagate_http_errors:
+                if status_request_state.error_code_override != TRANSIENT_BACKOFF and (
+                    retry_after_wait or not status_request_state.propagate_http_errors
+                ):
                     status_request_state.error_http_status_override = 502
                     (
                         _downstream_text,
@@ -3654,6 +3659,7 @@ class _HTTPBridgeUpstreamEventsMixin:
                             error_type=status_request_state.error_type_override or "server_error",
                             response_id=status_request_state.request_id,
                             error_param=status_request_state.error_param_override,
+                            resets_at=status_request_state.error_resets_at_override,
                         )
                     ),
                 )
@@ -3698,7 +3704,7 @@ class _HTTPBridgeUpstreamEventsMixin:
                     if status_request_state in session.pending_requests:
                         session.pending_requests.remove(status_request_state)
                         session.queued_request_count = max(0, session.queued_request_count - 1)
-                if staged:
+                if staged and status_request_state.error_code_override != TRANSIENT_BACKOFF:
                     # A busy create gate forwards the upstream terminal as-is;
                     # only a replay that was attempted and failed is rewritten.
                     status_request_state.error_http_status_override = 502
@@ -4315,6 +4321,15 @@ class _HTTPBridgeUpstreamEventsMixin:
                     terminal_pre_response_frame=True,
                 )
                 terminal_poison_detail = await self._http_bridge_effective_anchor_poison_detail(session, error_code)
+
+        if terminal_request_state is not None and terminal_request_state.error_code_override == TRANSIENT_BACKOFF:
+            # Keep settlement on the previous wire result and publish the
+            # typed refusal to start its replacement attempt.
+            terminal_request_state.error_http_status_override = 503
+            event_block = _http_bridge_dispatch_backoff_event(
+                terminal_request_state, response_id=_websocket_downstream_response_id(terminal_request_state)
+            )
+            event_type = "response.failed"
 
         matched_event_queue = (
             completed_event_queue

@@ -11,6 +11,27 @@ marked. [Warm-path audit](warm-path-audit.md) ·
 [Bridge send wrapper](../../../app/modules/proxy/_service/http_bridge/request_submit.py#L2194) ·
 [Bridge prewarm](../../../app/modules/proxy/_service/http_bridge/request_submit.py#L2411)
 
+## Admission ordering
+
+The final check reads the same replica-local error count and timestamp as
+selection. Account health publishes both fields synchronously on the proxy's
+event loop, before awaiting persistence. The final synchronous read after
+the transport's awaited admission and durable work is the linearization
+point. From there the sender records the attempt and calls the transport
+without another admission await or owner change. Tests pause the transport
+before the wire send and publish backoff on either side of this boundary.
+
+An update that wins before the check prevents the send. An update that wins
+after it applies to the next dispatch and lets the admitted attempt settle
+normally. This keeps the account lock out of socket I/O. It also avoids
+turning a slow send into a stall for health updates or sibling settlements.
+
+While a native WebSocket turn waits for its owner, the proxy owns a downstream
+receive task and cancels that wait on disconnect. The HTTP Responses startup
+probe listens for ASGI disconnect until the local bridge hands off its first
+event. A disconnect cancels and settles a pending probe instead of allowing
+the bridge to start a turn once its deadline clears.
+
 Bridge cleanup already rolls back certain operation rows and recovery journal
 entries. A recovery turn-state alias registered during submission has its
 own cancellation-specific rollback. Reuse its ownership receipt for a late

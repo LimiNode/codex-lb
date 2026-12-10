@@ -61,3 +61,37 @@ budget to any wait before re-selection.
   expired, out of scope, or at a local cap
 - **WHEN** selection runs
 - **THEN** no alternate account is selected
+
+### Requirement: New socket turns observe the bound account's runtime backoff
+
+For a new response-create dispatch over WebSocket or HTTP bridge, the proxy
+MUST apply the same transient deadline to the resolved account on fresh and
+reused upstream sockets. Waiting MUST use the existing request budget.
+Admission MUST linearize at a synchronous check after awaited admission and
+before the send is recorded. Any active backoff at that point MUST prevent
+the send and preserve the owner and `resets_at`.
+
+#### Scenario: An active backoff reaches a warm session
+
+- **GIVEN** a warm upstream socket has a proven owner
+- **AND** an unrelated upstream error activates transient backoff for that owner
+- **WHEN** a new turn on the socket reaches admission
+- **THEN** the turn stays on that owner and does not dispatch during backoff
+- **AND** a turn that exhausts its budget returns `transient_backoff` with `resets_at`
+- **AND** a terminal SSE failure also contains the deadline
+
+#### Scenario: Backoff starts while a turn is acquiring admission
+
+- **GIVEN** a new turn is blocked on admission or a durable write
+- **WHEN** owner backoff starts before the turn reaches the final check
+- **THEN** the new turn does not start an upstream attempt or write an upstream failure
+- **AND** only resources and provisional durable state owned by that attempt are settled
+- **AND** the shared session and previously admitted turns continue
+- **AND** any claimed durable retry generation remains monotonic
+
+#### Scenario: Backoff starts after admission linearizes
+
+- **GIVEN** a turn passed the final check
+- **WHEN** a later upstream failure puts the owner in backoff
+- **THEN** the admitted turn continues normal sending and settlement
+- **AND** a subsequent dispatch or replay must pass a new admission check

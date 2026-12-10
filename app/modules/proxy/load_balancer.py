@@ -36,6 +36,7 @@ from app.core.balancer import (
 from app.core.balancer import (
     select_account as select_account,
 )
+from app.core.balancer.logic import transient_backoff_deadline, transient_backoff_failure
 from app.core.balancer.types import UpstreamError
 from app.core.clock import REAL_CLOCK, Clock
 from app.core.config.dashboard_overrides import with_dashboard_overrides
@@ -1773,6 +1774,18 @@ class LoadBalancer:
                 mark_account_routing_unavailable(account.id)
             self._selection_inputs_cache.invalidate()
             return downgraded
+
+    def transient_dispatch_backoff(self, account_id: str) -> AccountSelection | None:
+        """Check replica-local availability in the event-loop turn that starts dispatch."""
+        state = self._runtime.get(account_id)
+        if state is None:
+            return None
+        deadline = transient_backoff_deadline(state.error_count, state.last_error_at)
+        now = self._clock.time()
+        if deadline is None or now >= deadline:
+            return None
+        failure = transient_backoff_failure(deadline, now)
+        return AccountSelection(None, failure.error_message, failure.error_code, failure.resets_at)
 
     async def record_error(self, account: Account) -> None:
         await self.record_errors(account, 1)

@@ -65,3 +65,12 @@
 - [x] 6.3 Specify the dispatch guard, per-turn cleanup and replay fences.
 - [ ] 6.4 Implement and requalify cold and warm routes, including a backoff
       update during admission and durable bridge cleanup.
+
+## R7 dispatch correction
+
+- [x] 7.1 Preserve the retry deadline through terminal SSE and add the native
+      regression from the ordinary branch.
+- [ ] 7.2 Reuse the selector's deadline at the final WebSocket and HTTP bridge
+      dispatch check, with budgeted waiting and per-turn settlement.
+- [ ] 7.3 Verify the final admission boundary, warm recovery, cancellation,
+      reconnect and replay on isolated cold and warm route runs.

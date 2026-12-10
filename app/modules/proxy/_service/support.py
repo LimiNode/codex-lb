@@ -47,11 +47,31 @@ from app.modules.proxy.load_balancer import (
     AccountLease,
     AccountSelection,
     CatalogOmissionQuotaAdmission,
+    LoadBalancer,
 )
+from app.modules.proxy.selection_errors import selection_failure_response
 from app.modules.proxy.tool_call_dedupe import ToolCallDedupeKey
 from app.modules.proxy.work_admission import AdmissionLease
 
 logger = logging.getLogger(__name__)
+
+
+class AccountDispatchBackoff(ProxyResponseError):
+    """Local refusal before a response-create attempt starts on the wire."""
+
+    def __init__(self, account_id: str, selection: AccountSelection) -> None:
+        self.account_id = account_id
+        self.selection = selection
+        status, payload = selection_failure_response(selection)
+        super().__init__(status, payload, local_pre_dispatch_refusal=True)
+
+
+def require_account_dispatch_available(load_balancer: LoadBalancer, account_id: str) -> None:
+    # This synchronous check linearizes admission on the replica's event loop.
+    # A later health write affects future dispatch attempts.
+    selection = load_balancer.transient_dispatch_backoff(account_id)
+    if selection is not None:
+        raise AccountDispatchBackoff(account_id, selection)
 
 
 _REQUEST_TRANSPORT_HTTP = "http"
@@ -1217,6 +1237,7 @@ class _WebSocketRequestState:
     error_message_override: str | None = None
     error_type_override: str | None = None
     error_param_override: OpenAIErrorParam | JsonValue | None = None
+    error_resets_at_override: int | float | None = None
     failure_phase_override: str | None = None
     failure_detail_override: str | None = None
     upstream_error_code_override: str | None = None
@@ -1606,6 +1627,7 @@ def _clear_websocket_request_error_overrides(request_state: _WebSocketRequestSta
     request_state.error_message_override = None
     request_state.error_type_override = None
     request_state.error_param_override = None
+    request_state.error_resets_at_override = None
     request_state.failure_phase_override = None
     request_state.failure_detail_override = None
     request_state.upstream_error_code_override = None

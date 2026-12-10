@@ -84,7 +84,11 @@ from app.modules.proxy.http_bridge_event_batcher import (
     TerminalOperationEventAppendResult,
 )
 from app.modules.proxy.http_bridge_forwarding import OwnerForwardRelayFailure
-from app.modules.proxy.load_balancer import CONTINUITY_OWNER_UNAVAILABLE, CatalogOmissionQuotaAdmission
+from app.modules.proxy.load_balancer import (
+    CONTINUITY_OWNER_UNAVAILABLE,
+    AccountSelection,
+    CatalogOmissionQuotaAdmission,
+)
 from tests.simulation.virtual_time import VirtualClock, VirtualScheduler
 from tests.unit.hypothesis_strategies import json_values as hypothesis_json_values
 
@@ -25979,7 +25983,11 @@ async def test_recovery_submit_owner_fence_rejection_retires_before_send() -> No
 
 
 @pytest.mark.asyncio
-async def test_recovery_submit_cancellation_after_alias_commit_restores_previous_owner() -> None:
+@pytest.mark.parametrize("interruption", ["cancellation", "dispatch-backoff", "post-claim-backoff"])
+async def test_recovery_submit_interruption_after_alias_commit_restores_previous_owner(
+    monkeypatch: pytest.MonkeyPatch, interruption: str
+) -> None:
+    backoff = interruption != "cancellation"
     scheduler = _RecordingVirtualScheduler(VirtualClock())
     service = proxy_service.ProxyService(cast(Any, nullcontext()), scheduler=scheduler)
     key = _make_account_neutral_replay_session_key("alias-commit-cancel")
@@ -25993,6 +26001,15 @@ async def test_recovery_submit_cancellation_after_alias_commit_restores_previous
     session.durable_session_id = "durable-recovery"
     session.durable_owner_epoch = 4
     service._http_bridge_sessions[key] = session
+    previous_session = _make_bridge_session(key_value="alias-predecessor")
+    previous_session.durable_session_id = "durable-predecessor"
+    previous_session.durable_owner_epoch = 1
+    previous_session.downstream_turn_state = "http_turn_commit_cancel"
+    previous_session.downstream_turn_state_aliases.add("http_turn_commit_cancel")
+    previous_session.turn_state_alias_registration_generations["http_turn_commit_cancel"] = 1
+    alias_key = ("http_turn_commit_cancel", None)
+    service._http_bridge_sessions[previous_session.key] = previous_session
+    service._http_bridge_turn_state_index[alias_key] = previous_session.key
     alias_owner = {"http_turn_commit_cancel": "durable-predecessor"}
     alias_committed = asyncio.Event()
     release_registration = asyncio.Event()
@@ -26041,6 +26058,27 @@ async def test_recovery_submit_cancellation_after_alias_commit_restores_previous
         transport="http",
         skip_request_log=True,
     )
+    active_backoff = False
+    set_generation_backoff = interruption == "post-claim-backoff"
+    if set_generation_backoff:
+        request_state.verified_stale_anchor_replay = True
+        request_state.verified_stale_anchor_retry_circuit_generation_captured = True
+        request_state.verified_stale_anchor_retry_circuit_key = previous_session.key
+
+    async def claim_generation(**_kwargs: Any) -> bool:
+        nonlocal active_backoff
+        active_backoff = True
+        return True
+
+    claim = AsyncMock(side_effect=claim_generation)
+    monkeypatch.setattr(service, "_claim_http_bridge_retry_circuit_generation", claim)
+
+    def lookup_backoff(_account_id: str) -> AccountSelection | None:
+        if active_backoff:
+            return AccountSelection(None, "Transient backoff", "transient_backoff", resets_at=47)
+        return None
+
+    monkeypatch.setattr(service._load_balancer, "transient_dispatch_backoff", lookup_backoff)
 
     submit = asyncio.create_task(
         service._submit_http_bridge_request(
@@ -26053,12 +26091,27 @@ async def test_recovery_submit_cancellation_after_alias_commit_restores_previous
     )
     try:
         await asyncio.wait_for(alias_committed.wait(), timeout=1.0)
-        submit.cancel()
-        await asyncio.sleep(0)
-        assert not submit.done()
-        release_registration.set()
-        with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(submit, timeout=1.0)
+        if backoff:
+            active_backoff = not set_generation_backoff
+            release_registration.set()
+            with pytest.raises(proxy_service.ProxyResponseError) as exc_info:
+                await asyncio.wait_for(submit, timeout=1.0)
+            assert exc_info.value.payload["error"]["resets_at"] == 47
+            assert service._http_bridge_turn_state_index[alias_key] == previous_session.key
+            assert previous_session.downstream_turn_state == "http_turn_commit_cancel"
+            assert previous_session.turn_state_alias_registration_generations["http_turn_commit_cancel"] == 1
+            assert "http_turn_commit_cancel" not in session.downstream_turn_state_aliases
+            assert (
+                getattr(exc_info.value, http_bridge_helpers_module._HTTP_BRIDGE_DISPATCH_BACKOFF_TERMINAL_ATTR, False)
+                is set_generation_backoff
+            )
+        else:
+            submit.cancel()
+            await asyncio.sleep(0)
+            assert not submit.done()
+            release_registration.set()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(submit, timeout=1.0)
     finally:
         release_registration.set()
         if not submit.done():
@@ -26067,11 +26120,15 @@ async def test_recovery_submit_cancellation_after_alias_commit_restores_previous
 
     assert alias_owner["http_turn_commit_cancel"] == "durable-predecessor"
     send_text.assert_not_awaited()
-    close.assert_awaited_once()
-    release_live_session.assert_awaited_once()
-    assert session.closed is True
+    assert close.await_count == (0 if backoff else 1)
+    assert release_live_session.await_count == (0 if backoff else 1)
+    assert session.closed is not backoff
     assert session.queued_request_count == 0
     assert session.pending_requests == deque()
+    assert request_state.response_create_attempt_count == 0
+    assert request_state.account_response_create_lease is None
+    assert not session.response_create_gate.locked()
+    assert claim.await_count == int(set_generation_backoff)
     # Registration and its cancellation rollback are both scheduler-owned.
     assert scheduler.task_coroutines.count("_register_http_bridge_recovery_turn_state_locked") == 1
     assert scheduler.task_coroutines.count("rollback_recovery_turn_state_registration") == 1
@@ -27462,8 +27519,10 @@ async def test_retry_http_bridge_request_on_fresh_upstream_refuses_to_resend_pre
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("dispatch_backoff", [False, True])
 async def test_retry_http_bridge_request_on_fresh_upstream_replays_retry_safe_injection_without_anchor(
     monkeypatch: pytest.MonkeyPatch,
+    dispatch_backoff: bool,
 ) -> None:
     """Durable-anchor injections opt in to fresh-turn replay on send failure.
 
@@ -27520,8 +27579,32 @@ async def test_retry_http_bridge_request_on_fresh_upstream_replays_retry_safe_in
                 codex_installation_id="installation-b",
             ),
         )
+        if dispatch_backoff:
+            monkeypatch.setattr(
+                service._load_balancer,
+                "transient_dispatch_backoff",
+                lambda account_id: (
+                    AccountSelection(None, "Transient backoff", "transient_backoff", resets_at=47)
+                    if account_id == "acc-2"
+                    else None
+                ),
+            )
 
     monkeypatch.setattr(service, "_reconnect_http_bridge_session", reconnect)
+
+    if dispatch_backoff:
+        with pytest.raises(proxy_service.ProxyResponseError) as exc_info:
+            await service._retry_http_bridge_request_on_fresh_upstream(
+                session=session,
+                request_state=request_state,
+                text_data='{"type":"response.create","previous_response_id":"resp_prev_safe"}',
+                send_request=True,
+            )
+        assert exc_info.value.payload["error"]["resets_at"] == 47
+        assert request_state.previous_response_id == "resp_prev_safe"
+        assert request_state.response_create_attempt_count == 0
+        send_text.assert_not_awaited()
+        return
 
     recovered = await service._retry_http_bridge_request_on_fresh_upstream(
         session=session,

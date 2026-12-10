@@ -14,6 +14,7 @@ import aiohttp
 import anyio
 from fastapi import WebSocket
 from pydantic import ValidationError
+from starlette.types import Message
 
 from app.core import shutdown as shutdown_state
 from app.core.auth.refresh import (
@@ -360,6 +361,7 @@ from app.modules.proxy._service.support import (
     _WebSocketUpstreamControl,
     clear_upstream_websocket_transport_failure,
     mark_upstream_websocket_transport_failure,
+    require_account_dispatch_available,
     websocket_connect_transport_failure_code,
 )
 from app.modules.proxy._service.support import (
@@ -499,7 +501,7 @@ from app.modules.proxy.http_bridge_forwarding import (
 from app.modules.proxy.http_bridge_forwarding import (
     OwnerForwardRelayFailure as OwnerForwardRelayFailure,
 )
-from app.modules.proxy.load_balancer import AccountLease, effective_account_concurrency_caps
+from app.modules.proxy.load_balancer import AccountLease, AccountSelection, effective_account_concurrency_caps
 from app.modules.proxy.request_policy import (
     apply_api_key_enforcement,
     apply_enforced_service_tier_model_fallback,
@@ -1355,6 +1357,63 @@ async def _process_upstream_websocket_transport_end(
     return True
 
 
+async def _wait_for_websocket_owner_backoff(
+    proxy: _WebSocketServiceProtocol,
+    *,
+    websocket: WebSocket,
+    request_state: _WebSocketRequestState,
+    account_id: str,
+    selection: AccountSelection,
+    deadline: float,
+    buffered_message: Message | None,
+) -> tuple[AccountSelection | None, Message | None]:
+    scheduler = scheduler_for(proxy)
+    clock = clock_for(proxy)
+    # Keep one receive outstanding so a disconnect can stop a held turn.
+    # An early pipelined frame is handed back to the normal receive loop.
+    receive = None if buffered_message is not None else scheduler.create_task(websocket.receive())
+    try:
+        while True:
+            remaining = proxy._remaining_budget_seconds(deadline)
+            if remaining <= 0:
+                return (proxy._load_balancer.transient_dispatch_backoff(account_id) or selection), buffered_message
+            wait = scheduler.create_task(
+                _sleep_for_account_selection_recovery(
+                    selection,
+                    request_id=request_state.request_log_id or request_state.request_id,
+                    kind="websocket",
+                    request_stage=request_state.request_stage,
+                    model=request_state.model,
+                    max_sleep_seconds=remaining,
+                    request_state=request_state,
+                    scheduler=scheduler,
+                    clock=clock,
+                )
+            )
+            try:
+                if receive is not None:
+                    await scheduler.wait((wait, receive), return_when=asyncio.FIRST_COMPLETED)
+                    if receive.done():
+                        buffered_message = receive.result()
+                        receive = None
+                        if buffered_message["type"] == "websocket.disconnect":
+                            return None, buffered_message
+                if not await wait:
+                    return selection, buffered_message
+            finally:
+                if not wait.done():
+                    wait.cancel()
+                await asyncio.gather(wait, return_exceptions=True)
+            updated = proxy._load_balancer.transient_dispatch_backoff(account_id)
+            if updated is None:
+                return None, buffered_message
+            selection = updated
+    finally:
+        if receive is not None:
+            receive.cancel()
+            await asyncio.gather(receive, return_exceptions=True)
+
+
 class _WebSocketMixin:
     async def _touch_active_websocket_thread_affinity(
         self,
@@ -1495,6 +1554,7 @@ class _WebSocketMixin:
         )
         upstream_account_id: str | None = None
         downstream_activity = _DownstreamWebSocketActivity(clock=clock)
+        buffered_downstream_message: Message | None = None
         replay_request_state: _WebSocketRequestState | None = None
         request_state_to_fail: _WebSocketRequestState | None = None
         request_state_failure_task: asyncio.Task[None] | None = None
@@ -1709,14 +1769,17 @@ class _WebSocketMixin:
                                         exc_info=True,
                                     )
                                 break
-                    message: Any | None = None
+                    message = buffered_downstream_message
+                    buffered_downstream_message = None
                     try:
-                        message = await scheduler_for(proxy).wait_for(
-                            websocket.receive(),
-                            timeout=min(
-                                downstream_idle_timeout_seconds, _facade()._DOWNSTREAM_WEBSOCKET_RECEIVE_POLL_SECONDS
-                            ),
-                        )
+                        if message is None:
+                            message = await scheduler_for(proxy).wait_for(
+                                websocket.receive(),
+                                timeout=min(
+                                    downstream_idle_timeout_seconds,
+                                    _facade()._DOWNSTREAM_WEBSOCKET_RECEIVE_POLL_SECONDS,
+                                ),
+                            )
                     except asyncio.TimeoutError:
                         if shutdown_state.is_draining():
                             # Re-enter the loop so the drain gate above wins
@@ -2365,6 +2428,58 @@ class _WebSocketMixin:
 
                 if (
                     request_state is not None
+                    and not request_state_registered
+                    and upstream is not None
+                    and account is not None
+                    and request_state.preferred_account_id in (None, account.id)
+                ):
+                    selection = proxy._load_balancer.transient_dispatch_backoff(account.id)
+                    if selection is not None:
+                        proxy._start_request_state_api_key_reservation_heartbeat(
+                            request_state, api_key=request_state.api_key or api_key, surface="websocket"
+                        )
+                        try:
+                            selection, buffered_downstream_message = await _wait_for_websocket_owner_backoff(
+                                proxy,
+                                websocket=websocket,
+                                request_state=request_state,
+                                account_id=account.id,
+                                selection=selection,
+                                deadline=request_state.started_at + runtime_settings.proxy_request_budget_seconds,
+                                buffered_message=buffered_downstream_message,
+                            )
+                        except BaseException:
+                            await proxy._release_websocket_request_state_reservation(request_state)
+                            raise
+                        if (
+                            buffered_downstream_message is not None
+                            and buffered_downstream_message["type"] == "websocket.disconnect"
+                        ):
+                            downstream_activity.mark_disconnected()
+                            await proxy._release_websocket_request_state_reservation(request_state)
+                            break
+                        if selection is not None:
+                            await proxy._release_websocket_request_state_reservation(request_state)
+                            await proxy._write_websocket_connect_failure(
+                                account_id=account.id,
+                                api_key=api_key,
+                                request_state=request_state,
+                                error_code=TRANSIENT_BACKOFF,
+                                error_message=selection.error_message or "Transient account backoff is active",
+                            )
+                            await proxy._emit_websocket_terminal_error(
+                                websocket,
+                                client_send_lock=client_send_lock,
+                                request_state=request_state,
+                                error_code=TRANSIENT_BACKOFF,
+                                error_message=selection.error_message or "Transient account backoff is active",
+                                resets_at=selection.resets_at,
+                                downstream_activity=downstream_activity,
+                            )
+                            continue
+
+                if (
+                    request_state is not None
                     and upstream is not None
                     and account is not None
                     and request_state.affinity_policy.require_unambiguous_account
@@ -2773,6 +2888,8 @@ class _WebSocketMixin:
                     if text_data is not None:
                         archive_request_id = None if request_state is None else request_state.archive_request_id
                         if request_state is not None and payload is not None and _is_websocket_response_create(payload):
+                            if account is not None:
+                                require_account_dispatch_available(proxy._load_balancer, account.id)
                             if account is None or not _bind_websocket_request_dispatch_owner(
                                 request_state,
                                 account_id=account.id,
@@ -2805,6 +2922,14 @@ class _WebSocketMixin:
                                 response_create_gate,
                                 scheduler=scheduler_for(proxy),
                             )
+                        if error_code == TRANSIENT_BACKOFF:
+                            await proxy._write_websocket_connect_failure(
+                                account_id=account.id if account else None,
+                                api_key=api_key,
+                                request_state=request_state,
+                                error_code=error_code,
+                                error_message=error_message,
+                            )
                         await proxy._emit_websocket_terminal_error(
                             websocket,
                             client_send_lock=client_send_lock,
@@ -2813,6 +2938,7 @@ class _WebSocketMixin:
                             error_message=error_message,
                             error_type=error_type,
                             error_param=error.param_state if error else None,
+                            resets_at=error.resets_at if error else None,
                             downstream_activity=downstream_activity,
                         )
                     continue
@@ -7063,6 +7189,7 @@ class _WebSocketMixin:
                                 error_type=request_error_type,
                                 response_id=_websocket_downstream_response_id(request_state),
                                 error_param=request_error_param,
+                                resets_at=request_state.error_resets_at_override,
                             )
                         )
                     )
@@ -7089,6 +7216,7 @@ class _WebSocketMixin:
                         error_message=request_error_message,
                         error_type=request_error_type,
                         error_param=request_error_param,
+                        resets_at=request_state.error_resets_at_override,
                         downstream_activity=downstream_activity,
                     )
                 except Exception:

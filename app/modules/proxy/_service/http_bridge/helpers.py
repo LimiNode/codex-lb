@@ -715,6 +715,7 @@ _HTTP_BRIDGE_INFLIGHT_STARTED_AT_ATTR = "_codex_lb_started_at"
 # request dispatched upstream. Only exceptions carrying this attribute are
 # safe for the streaming wrapper's raw-HTTP replay.
 _HTTP_BRIDGE_PRE_SUBMIT_FAILURE_ATTR = "http_bridge_pre_submit_failure"
+_HTTP_BRIDGE_DISPATCH_BACKOFF_TERMINAL_ATTR = "http_bridge_dispatch_backoff_terminal"
 # Provenance for a bridge failure whose prepared payload carried a continuity
 # anchor the incoming payload does not, making a raw-HTTP replay of the
 # incoming payload continuity-incomplete.
@@ -1102,14 +1103,14 @@ def _log_http_bridge_startup_wait_timeout(
 
 def _http_bridge_precreated_retry_failure_error(
     exc: BaseException,
-) -> tuple[int, str, str, str, OpenAIErrorParam | None]:
+) -> tuple[int, str, str, str, OpenAIErrorParam | None, int | float | None]:
     if isinstance(exc, ProxyResponseError):
         parsed = _parse_openai_error(exc.payload)
         code = _normalize_error_code(parsed.code if parsed else None, parsed.type if parsed else None)
         message = parsed.message if parsed and parsed.message else "HTTP bridge pre-created retry failed"
         error_type = parsed.type if parsed and parsed.type else "server_error"
         error_param = parsed.param_state if parsed else None
-        return exc.status_code, code, message, error_type, error_param
+        return exc.status_code, code, message, error_type, error_param, parsed.resets_at if parsed else None
     if isinstance(exc, TimeoutError):
         return (
             502,
@@ -1117,9 +1118,21 @@ def _http_bridge_precreated_retry_failure_error(
             "HTTP bridge pre-created retry failed: upstream websocket reconnect timed out",
             "server_error",
             None,
+            None,
         )
     message = str(exc).strip() or "HTTP bridge pre-created retry failed"
-    return 502, "upstream_unavailable", message, "server_error", None
+    return 502, "upstream_unavailable", message, "server_error", None, None
+
+
+def _http_bridge_dispatch_backoff_event(request_state: _WebSocketRequestState, *, response_id: str) -> str:
+    return format_sse_event(
+        response_failed_event(
+            TRANSIENT_BACKOFF,
+            request_state.error_message_override or "Transient account backoff is active",
+            response_id=response_id,
+            resets_at=request_state.error_resets_at_override,
+        )
+    )
 
 
 def _trim_http_bridge_previous_response_input_items(input_items: list[JsonValue]) -> list[JsonValue]:
@@ -1225,7 +1238,9 @@ def _normalize_http_bridge_error_event(
             if isinstance(resets_in, int | float):
                 rate_limit_metadata["resets_in_seconds"] = resets_in
 
-    if request_state is not None:
+    # A local refusal to replay is delivered after the actual upstream frame
+    # is classified and settled. It never replaces that frame's health data.
+    if request_state is not None and request_state.error_code_override != TRANSIENT_BACKOFF:
         if request_state.error_code_override is not None:
             error_code_value = request_state.error_code_override
             explicit_error_code = True

@@ -243,11 +243,20 @@ def pool_usage_exhaustion(
     )
 
 
-def _transient_backoff_deadline(state: AccountState) -> float | None:
-    if state.error_count < ERROR_BACKOFF_THRESHOLD or state.last_error_at is None:
+def transient_backoff_deadline(error_count: int, last_error_at: float | None) -> float | None:
+    if error_count < ERROR_BACKOFF_THRESHOLD or last_error_at is None:
         return None
-    backoff = min(300, 30 * (2 ** (state.error_count - ERROR_BACKOFF_THRESHOLD)))
-    return state.last_error_at + backoff
+    backoff = min(300, 30 * (2 ** (error_count - ERROR_BACKOFF_THRESHOLD)))
+    return last_error_at + backoff
+
+
+def transient_backoff_failure(deadline: float, now: float) -> SelectionResult:
+    return SelectionResult(
+        None,
+        f"Transient account backoff is active. Try again in {math.ceil(deadline - now)}s",
+        error_code=TRANSIENT_BACKOFF,
+        resets_at=math.ceil(deadline),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -605,7 +614,7 @@ def select_account(
             state.error_count = 0
         if state.cooldown_until and current < state.cooldown_until:
             continue
-        backoff_deadline = _transient_backoff_deadline(state)
+        backoff_deadline = transient_backoff_deadline(state.error_count, state.last_error_at)
         if backoff_deadline is not None:
             if current < backoff_deadline:
                 in_error_backoff.append((backoff_deadline, state))
@@ -654,12 +663,7 @@ def select_account(
                 resets_at,
                 wait_seconds,
             )
-            return SelectionResult(
-                None,
-                f"Transient account backoff is active. Try again in {wait_seconds}s",
-                error_code=TRANSIENT_BACKOFF,
-                resets_at=resets_at,
-            )
+            return transient_backoff_failure(deadline, current)
         if allow_backoff_fallback and (len(in_error_backoff) > 1 or (in_error_backoff and hard_blocked_exists)):
             _, account = min(in_error_backoff, key=lambda candidate: candidate[0])
             available.append(account)

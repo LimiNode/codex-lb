@@ -55,6 +55,10 @@ class MockUpstream:
     websocket_created_frames: bool = False
     websocket_terminal_overload: bool = False
     websocket_connections: int = 0
+    websocket_sockets: dict[int, web.WebSocketResponse] = field(default_factory=dict)
+    websocket_hold_instructions: str | None = None
+    websocket_terminal_waiting: asyncio.Event = field(default_factory=asyncio.Event)
+    websocket_terminal_release: asyncio.Event = field(default_factory=asyncio.Event)
 
     def observe(
         self,
@@ -82,26 +86,39 @@ class MockUpstream:
             await ws.prepare(request)
             self.websocket_connections += 1
             connection = self.websocket_connections
-            async for message in ws:
-                assert message.type == WSMsgType.TEXT
-                response_id = _response_id()
-                error = "server_is_overloaded" if self.websocket_terminal_overload else None
-                self.observe(
-                    request, json.loads(message.data), 200, websocket_connection=connection, terminal_error=error
-                )
-                if self.websocket_created_frames:
-                    await ws.send_json(
-                        {
-                            "type": "response.created",
-                            "response": {"id": response_id, "object": "response", "status": "in_progress"},
-                        }
-                    )
-                if error:
-                    failure = json.loads(_overload_sse_event(error).removeprefix("data: "))
-                    failure["response"]["id"] = response_id
-                    await ws.send_json(failure)
-                else:
-                    await ws.send_json(_complete(response_id))
+            self.websocket_sockets[connection] = ws
+            held_terminal: asyncio.Task[None] | None = None
+            try:
+                async for message in ws:
+                    assert message.type == WSMsgType.TEXT
+                    payload = json.loads(message.data)
+                    response_id = _response_id()
+                    error = "server_is_overloaded" if self.websocket_terminal_overload else None
+                    self.observe(request, payload, 200, websocket_connection=connection, terminal_error=error)
+                    if self.websocket_created_frames:
+                        await ws.send_json(
+                            {
+                                "type": "response.created",
+                                "response": {"id": response_id, "object": "response", "status": "in_progress"},
+                            }
+                        )
+                    if error:
+                        failure = json.loads(_overload_sse_event(error).removeprefix("data: "))
+                        failure["response"]["id"] = response_id
+                        await ws.send_json(failure)
+                    elif (
+                        self.websocket_hold_instructions
+                        and payload.get("instructions") == self.websocket_hold_instructions
+                    ):
+                        assert held_terminal is None
+                        held_terminal = asyncio.create_task(self._finish_held_websocket_turn(ws, response_id))
+                    else:
+                        await ws.send_json(_complete(response_id))
+            finally:
+                self.websocket_sockets.pop(connection)
+                if held_terminal is not None:
+                    held_terminal.cancel()
+                    await asyncio.gather(held_terminal, return_exceptions=True)
             return ws
 
         payload = await request.json()
@@ -127,6 +144,11 @@ class MockUpstream:
         if self.terminal_overload:
             return web.Response(text=_overload_sse_event("server_is_overloaded"), content_type="text/event-stream")
         return web.Response(text=_success_sse_event(_response_id()), content_type="text/event-stream")
+
+    async def _finish_held_websocket_turn(self, websocket: web.WebSocketResponse, response_id: str) -> None:
+        self.websocket_terminal_waiting.set()
+        await self.websocket_terminal_release.wait()
+        await websocket.send_json(_complete(response_id))
 
 
 def _response_id() -> str:

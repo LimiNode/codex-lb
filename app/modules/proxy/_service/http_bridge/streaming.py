@@ -11,6 +11,7 @@ from uuid import uuid4
 
 import anyio
 
+from app.core.balancer.logic import TRANSIENT_BACKOFF
 from app.core.clients.files import create_file as core_create_file  # noqa: F401
 from app.core.clients.files import finalize_file as core_finalize_file  # noqa: F401
 from app.core.clients.proxy import CodexControlResponse as CodexControlResponse
@@ -75,6 +76,7 @@ from app.modules.proxy._service.compact import (
 )
 from app.modules.proxy._service.http_bridge.helpers import (
     _HTTP_BRIDGE_COOLDOWN_SUPPRESSION_ATTR,
+    _HTTP_BRIDGE_DISPATCH_BACKOFF_TERMINAL_ATTR,
     _HTTP_BRIDGE_EVENTLESS_COOLDOWN_MESSAGE,
     _HTTP_BRIDGE_EVENTLESS_TIMEOUT_DETAIL,
     _HTTP_BRIDGE_LOCAL_RESET_MESSAGE,
@@ -86,6 +88,7 @@ from app.modules.proxy._service.http_bridge.helpers import (
     _effective_http_bridge_idle_ttl_seconds,
     _http_bridge_abandonment_may_settle_circuit,
     _http_bridge_continuity_bound_without_safe_replay,
+    _http_bridge_dispatch_backoff_event,
     _http_bridge_durable_lookup_allows_turn_state_takeover,
     _http_bridge_eventless_budget_seconds,
     _http_bridge_eventless_max_keepalive_count,
@@ -189,6 +192,7 @@ from app.modules.proxy._service.support import (
     _ACCOUNT_SELECTION_RECOVERY_HEARTBEAT_SECONDS,
     _HARD_HTTP_BRIDGE_AFFINITY_KINDS,  # noqa: F401
     _WEBSOCKET_FULL_REPLAY_WAIT_POLL_SECONDS,  # noqa: F401
+    AccountDispatchBackoff,
     _account_capacity_wait_payload,
     _account_selection_recovery_sleep_seconds_from_message,
     _DeferredAccountBackoffLifecycle,
@@ -207,6 +211,7 @@ from app.modules.proxy._service.support import (
     _WebSocketRequestState,
     configured_upstream_stream_transport,
     mark_upstream_websocket_transport_failure,
+    require_account_dispatch_available,
     upstream_websocket_transport_recently_failed,
     websocket_connect_transport_failure_code,
 )
@@ -4377,13 +4382,10 @@ class _HTTPBridgeStreamingMixin:
                 if request_state.clean_close_retry_result is True:
                     return True, None
             try:
-                return (
-                    await self._retry_http_bridge_precreated_request(
-                        session,
-                        restart_reader=True,
-                    ),
-                    None,
-                )
+                retried = await self._retry_http_bridge_precreated_request(session, restart_reader=True)
+                if not retried and request_state.error_code_override == TRANSIENT_BACKOFF:
+                    return False, _http_bridge_dispatch_backoff_event(request_state, response_id=downstream_response_id)
+                return retried, None
             except UpstreamWebSocketTransportError as exc:
                 if PROMETHEUS_AVAILABLE and stream_idle_timeout_total is not None:
                     stream_idle_timeout_total.labels(surface="http_bridge_eventless").inc()
@@ -4586,13 +4588,23 @@ class _HTTPBridgeStreamingMixin:
                 )
             )
 
+        dispatch_backoff_owner_id: str | None = None
         while True:
             startup_terminal_event = await startup_continuity_cooldown_terminal_event()
             if startup_terminal_event is not None:
                 yield startup_terminal_event
                 return
             try:
-                if account_neutral_recovery:
+                if dispatch_backoff_owner_id is not None:
+                    await self._submit_http_bridge_request(
+                        session,
+                        request_state=request_state,
+                        text_data=text_data,
+                        queue_limit=queue_limit,
+                        recovery_turn_state=downstream_turn_state if account_neutral_recovery else None,
+                        dispatch_backoff_owner_id=dispatch_backoff_owner_id,
+                    )
+                elif account_neutral_recovery:
                     await self._submit_http_bridge_request(
                         session,
                         request_state=request_state,
@@ -4612,7 +4624,11 @@ class _HTTPBridgeStreamingMixin:
                     lifecycle.settlement_owned = True
                 _signal_propagated_responses_service_cleanup_ready()
             except ProxyResponseError as exc:
-                if request_state.bridge_soft_capacity_reroute_allowed:
+                if isinstance(exc, AccountDispatchBackoff):
+                    if getattr(exc, _HTTP_BRIDGE_DISPATCH_BACKOFF_TERMINAL_ATTR, False):
+                        raise
+                    dispatch_backoff_owner_id = exc.account_id
+                elif request_state.bridge_soft_capacity_reroute_allowed:
                     raise
                 wait_plan = _http_bridge_capacity_wait_plan(
                     exc, request_deadline=request_deadline, now=clock.monotonic()
@@ -4669,6 +4685,10 @@ class _HTTPBridgeStreamingMixin:
                         async with session.pending_lock:
                             session.queued_request_count = max(0, session.queued_request_count - 1)
                 if clock.monotonic() >= request_deadline:
+                    if isinstance(exc, AccountDispatchBackoff) and session.account.id == exc.account_id:
+                        require_account_dispatch_available(self._load_balancer, exc.account_id)
+                    raise
+                if isinstance(exc, AccountDispatchBackoff) and session.account.id != exc.account_id:
                     raise
                 if gate_contention and session.closed:
                     raise
