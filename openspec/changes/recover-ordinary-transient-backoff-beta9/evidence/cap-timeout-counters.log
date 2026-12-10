@@ -1,0 +1,15 @@
+Loopback Docker, 1 CPU, network none
+R5 fixture revision 373bd62cb324d118bd9ff191ed73eeb52d6ad554
+Counts are captured at the fixture timeout, before cancellation and release.
+
+A
+E   AssertionError: cap=1 distinct_cap_denials=0 upstream_turns=1 leases=1 completed_contenders=0
+E   AssertionError: cap=2 distinct_cap_denials=0 upstream_turns=2 leases=2 completed_contenders=0
+E   AssertionError: cap=4 distinct_cap_denials=0 upstream_turns=4 leases=4 completed_contenders=0
+3 failed, 15 deselected, 1 warning in 48.36s
+
+ln5
+E   AssertionError: cap=1 distinct_cap_denials=0 upstream_turns=1 leases=1 completed_contenders=0
+E   AssertionError: cap=2 distinct_cap_denials=0 upstream_turns=2 leases=2 completed_contenders=0
+E   AssertionError: cap=4 distinct_cap_denials=0 upstream_turns=4 leases=4 completed_contenders=0
+3 failed, 15 deselected, 1 warning in 47.17s

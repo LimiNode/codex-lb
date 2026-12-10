@@ -162,6 +162,7 @@ class SelectionResult:
 
 
 USAGE_LIMIT_REACHED = "usage_limit_reached"
+TRANSIENT_BACKOFF = "transient_backoff"
 
 
 def pool_usage_exhaustion(
@@ -240,6 +241,13 @@ def pool_usage_exhaustion(
         error_code=USAGE_LIMIT_REACHED,
         resets_at=resets_at,
     )
+
+
+def _transient_backoff_deadline(state: AccountState) -> float | None:
+    if state.error_count < ERROR_BACKOFF_THRESHOLD or state.last_error_at is None:
+        return None
+    backoff = min(300, 30 * (2 ** (state.error_count - ERROR_BACKOFF_THRESHOLD)))
+    return state.last_error_at + backoff
 
 
 @dataclass(frozen=True, slots=True)
@@ -557,7 +565,7 @@ def select_account(
     """
     current = now or time.time()
     available: list[AccountState] = []
-    in_error_backoff: list[AccountState] = []
+    in_error_backoff: list[tuple[float, AccountState]] = []
     all_states = list(states)
     usage_exhaustion_state_list = list(usage_exhaustion_states) if usage_exhaustion_states is not None else all_states
     bypass_account_ids = None if bypass_quota_exceeded_account_ids is None else set(bypass_quota_exceeded_account_ids)
@@ -597,10 +605,10 @@ def select_account(
             state.error_count = 0
         if state.cooldown_until and current < state.cooldown_until:
             continue
-        if state.error_count >= ERROR_BACKOFF_THRESHOLD:
-            backoff = min(300, 30 * (2 ** (state.error_count - ERROR_BACKOFF_THRESHOLD)))
-            if state.last_error_at and current - state.last_error_at < backoff:
-                in_error_backoff.append(state)
+        backoff_deadline = _transient_backoff_deadline(state)
+        if backoff_deadline is not None:
+            if current < backoff_deadline:
+                in_error_backoff.append((backoff_deadline, state))
                 continue
             # Error backoff expired — reset error state so recovery is
             # not penalised by stale counts. The account has already
@@ -619,7 +627,7 @@ def select_account(
         available = opportunistic_available
 
     if not available:
-        in_error_backoff_ids = {state.account_id for state in in_error_backoff}
+        in_error_backoff_ids = {state.account_id for _, state in in_error_backoff}
         hard_blocked_exists = any(
             (
                 state.status
@@ -634,13 +642,27 @@ def select_account(
             and state.account_id not in in_error_backoff_ids
             for state in all_states
         )
+        if len(in_error_backoff) == len(all_states) == 1:
+            deadline, _ = in_error_backoff[0]
+            resets_at = math.ceil(deadline)
+            wait_seconds = math.ceil(deadline - current)
+            logger.warning(
+                "Account selection blocked by transient backoff candidates=%d backoff_candidates=%d "
+                "resets_at=%d wait_seconds=%d",
+                len(all_states),
+                len(in_error_backoff),
+                resets_at,
+                wait_seconds,
+            )
+            return SelectionResult(
+                None,
+                f"Transient account backoff is active. Try again in {wait_seconds}s",
+                error_code=TRANSIENT_BACKOFF,
+                resets_at=resets_at,
+            )
         if allow_backoff_fallback and (len(in_error_backoff) > 1 or (in_error_backoff and hard_blocked_exists)):
-
-            def _backoff_expires_at(s: AccountState) -> float:
-                backoff = min(300, 30 * (2 ** (s.error_count - ERROR_BACKOFF_THRESHOLD)))
-                return (s.last_error_at or 0.0) + backoff
-
-            available.append(min(in_error_backoff, key=_backoff_expires_at))
+            _, account = min(in_error_backoff, key=lambda candidate: candidate[0])
+            available.append(account)
             if traffic_class == TRAFFIC_CLASS_OPPORTUNISTIC:
                 opportunistic_available, reason = _filter_opportunistic_candidates(available, current)
                 if not opportunistic_available:
