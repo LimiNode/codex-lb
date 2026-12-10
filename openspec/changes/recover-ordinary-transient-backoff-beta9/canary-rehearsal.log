@@ -1,0 +1,17 @@
+R6 beta.9 to ln.5-ordinary and rollback. Synthetic SQLite only. Docker --network none. No published ports.
+image=sha256:093344377e618acab906a36a4ed23d23e4b2f0fd2882e38df545b170d4278832 OCI revision=69f128afcbc616d9f8e924ca6583f7031d75cf82
+image=sha256:4e3081a0be2da7361aecd7149450d826c51ff9d1d67717ab97ba31f05ae724df OCI revision=c2202103fe70efaa1f4d6f13daffae4fc4b3f67c
+Seed A {"phase": "seed", "head_before": null, "head_after": "20260913_000000_add_oidc_provider_flow", "verified_accounts": 2, "verified_settings": true, "verified_sticky_owner": true}
+Ready A {"status":"ok","checks":{"database":"ok"},"bridge_ring":{"ring_fingerprint":"92afc9b4dcfc054e9b092a5f8d07f1abdfbcf731c2a630e1d19358e6249315d6","ring_size":1,"instance_id":"cf398a31f614","is_member":true,"error":null}}
+A drained with in_flight=0
+Full volume archive created with writer stopped, sha256=4472E079558D5BF09B166DCC93E3D3167A2C1B843186F2074995C34F2BCCFF99
+Restored snapshot quick_check=ok alembic=20260913_000000_add_oidc_provider_flow
+Restored snapshot encryption.key matches fixture key {"phase": "verify", "head_before": "20260913_000000_add_oidc_provider_flow", "head_after": "20260913_000000_add_oidc_provider_flow", "verified_accounts": 2, "verified_settings": true, "verified_sticky_owner": true}
+Ready B {"status":"ok","checks":{"database":"ok"},"bridge_ring":{"ring_fingerprint":"6e5c8bbcb783cc2b93e3557bd169250533f6096594c989800845627ad96cc013","ring_size":1,"instance_id":"1a836b6e3a30","is_member":true,"error":null}}
+B after normal entry point quick_check=ok alembic=20260913_000000_add_oidc_provider_flow
+B after normal entry point encryption.key matches fixture key {"phase": "verify", "head_before": "20260913_000000_add_oidc_provider_flow", "head_after": "20260913_000000_add_oidc_provider_flow", "verified_accounts": 2, "verified_settings": true, "verified_sticky_owner": true}
+Ready rolled-back A {"status":"ok","checks":{"database":"ok"},"bridge_ring":{"ring_fingerprint":"92afc9b4dcfc054e9b092a5f8d07f1abdfbcf731c2a630e1d19358e6249315d6","ring_size":1,"instance_id":"cf398a31f614","is_member":true,"error":null}}
+A after rollback on original synthetic volume quick_check=ok alembic=20260913_000000_add_oidc_provider_flow
+A after rollback on original synthetic volume encryption.key matches fixture key {"phase": "verify", "head_before": "20260913_000000_add_oidc_provider_flow", "head_after": "20260913_000000_add_oidc_provider_flow", "verified_accounts": 2, "verified_settings": true, "verified_sticky_owner": true}
+RESULT PASS
+Six runbook PowerShell blocks parsed successfully.
