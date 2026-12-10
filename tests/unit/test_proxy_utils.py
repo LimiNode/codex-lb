@@ -39897,7 +39897,9 @@ async def test_emit_websocket_terminal_error_releases_response_create_gate(error
     )
 
     websocket_send.assert_awaited_once()
-    event = json.loads(websocket_send.await_args.args[0])
+    sent = websocket_send.await_args
+    assert sent is not None
+    event = json.loads(sent.args[0])
     assert event["response"]["error"]["code"] == error_code
     assert event["response"]["error"].get("resets_at") == resets_at
     assert response_create_gate.locked() is False

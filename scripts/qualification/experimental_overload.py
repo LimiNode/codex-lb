@@ -4,15 +4,17 @@ The harness deliberately exercises the production ``LoadBalancer`` from the
 image under test.  It uses synthetic in-memory repositories and a virtual
 clock, so no database, credential, or real OpenAI endpoint is involved.  The
 mock upstream is a real aiohttp server and every transport request is made
-over a local socket.  Run this file once in the beta.9 image and once in the
-candidate image, then compare the resulting JSON documents.
+over a local socket. Run the same script in each image with `--network none`.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import gzip
 import json
+import logging
+import math
 import os
 import sys
 import time
@@ -23,8 +25,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
+from unittest.mock import patch
 
 from aiohttp import ClientSession, WSMsgType, web
+from cryptography.fernet import Fernet
 
 # Docker runs this mounted file from ``/app`` while Python sets ``sys.path[0]``
 # to the read-only mount directory. Keep the image's application package
@@ -33,10 +37,13 @@ sys.path.insert(0, os.getcwd())
 
 import app.core.balancer.logic as balancer_logic
 import app.modules.proxy.load_balancer as load_balancer_module
+from app.core.balancer.logic import ERROR_BACKOFF_THRESHOLD, AccountState
 from app.core.clock import Clock
+from app.core.crypto import TokenEncryptor
+from app.core.resilience import degradation
 from app.db.models import Account, AccountStatus
 from app.modules.proxy.account_cache import AccountSelectionCache
-from app.modules.proxy.load_balancer import AccountConcurrencyCaps, LoadBalancer
+from app.modules.proxy.load_balancer import AccountConcurrencyCaps, AccountSelection, LoadBalancer
 from app.modules.proxy.repo_bundle import ProxyRepositories
 
 try:
@@ -44,10 +51,10 @@ try:
 except ImportError:
     # beta.9 predates the candidate helper. This fallback is only used to
     # advance the experiment clock to the known release backoff boundary.
-    def _transient_backoff_deadline(state: Any) -> float | None:
-        if state.error_count < 3 or state.last_error_at is None:
+    def _transient_backoff_deadline(state: AccountState) -> float | None:
+        if state.error_count < ERROR_BACKOFF_THRESHOLD or state.last_error_at is None:
             return None
-        return state.last_error_at + min(300, 30 * (2 ** (state.error_count - 3)))
+        return state.last_error_at + min(300, 30 * (2 ** (state.error_count - ERROR_BACKOFF_THRESHOLD)))
 
 
 @dataclass
@@ -153,8 +160,9 @@ class MockUpstream:
     clock: VirtualClock
     overloaded: bool = False
     events: list[dict[str, Any]] = field(default_factory=list)
+    started_at: float = field(default_factory=time.perf_counter)
+    delayed_request_arrived: asyncio.Event = field(default_factory=asyncio.Event)
     _runner: web.AppRunner | None = None
-    _site: web.TCPSite | None = None
     base_url: str = ""
 
     async def start(self) -> None:
@@ -163,85 +171,89 @@ class MockUpstream:
         app.router.add_get("/sse", self.sse)
         app.router.add_get("/ws", self.websocket)
         app.router.add_post("/delay", self.delay)
-        self._runner = web.AppRunner(app)
+        self._runner = web.AppRunner(app, handler_cancellation=True, shutdown_timeout=1)
         await self._runner.setup()
-        self._site = web.TCPSite(self._runner, "127.0.0.1", 0)
-        await self._site.start()
-        sockets = self._site._server.sockets if self._site._server is not None else []
-        if not sockets:
-            raise RuntimeError("mock upstream did not expose a listening socket")
-        self.base_url = f"http://127.0.0.1:{sockets[0].getsockname()[1]}"
+        site = web.TCPSite(self._runner, "127.0.0.1", 0)
+        await site.start()
+        self.base_url = f"http://127.0.0.1:{self._runner.addresses[0][1]}"
 
     async def close(self) -> None:
         if self._runner is not None:
             await self._runner.cleanup()
 
-    def _record(self, kind: str) -> None:
+    def record(self, kind: str, **fields: Any) -> None:
         self.events.append(
             {
                 "kind": kind,
                 "virtual_time": self.clock.time(),
-                "wall_time": time.perf_counter(),
-                "overloaded": self.overloaded,
+                "wall_seconds": time.perf_counter() - self.started_at,
+                **fields,
             }
         )
 
+    def _record_arrival(self, request: web.Request, transport: str, status: int | None) -> None:
+        self.record(
+            "upstream_arrival",
+            phase=request.headers["X-Qualification-Phase"],
+            client=int(request.headers["X-Qualification-Client"]),
+            transport=transport,
+            status=status,
+        )
+
     async def responses(self, request: web.Request) -> web.Response:
-        del request
-        self._record("http")
+        status = 503 if self.overloaded else 200
+        self._record_arrival(request, "http", status)
         if self.overloaded:
-            return web.json_response({"error": {"code": "server_is_overloaded"}}, status=503)
+            return web.json_response({"error": {"code": "server_is_overloaded"}}, status=status)
         return web.json_response({"id": "mock-response", "status": "completed"})
 
-    async def sse(self, request: web.Request) -> web.StreamResponse:
-        self._record("sse")
-        response = web.StreamResponse(
-            status=503 if self.overloaded else 200,
-            headers={"Content-Type": "text/event-stream"},
+    async def sse(self, request: web.Request) -> web.Response:
+        self._record_arrival(request, "sse", 200)
+        return web.Response(
+            text='data: {"type":"response.completed"}\n\n',
+            content_type="text/event-stream",
         )
-        await response.prepare(request)
-        if self.overloaded:
-            await response.write(b'data: {"error":"server_is_overloaded"}\n\n')
-        else:
-            await response.write(b'data: {"type":"response.completed"}\n\n')
-        await response.write_eof()
-        return response
 
     async def websocket(self, request: web.Request) -> web.WebSocketResponse:
-        self._record("websocket")
+        self._record_arrival(request, "websocket", 101)
         websocket = web.WebSocketResponse()
         await websocket.prepare(request)
-        if self.overloaded:
-            await websocket.close(code=1013, message=b"try again later")
-        else:
-            await websocket.send_str('{"type":"response.completed"}')
-            await websocket.close()
+        await websocket.send_str('{"type":"response.completed"}')
+        await websocket.close()
         return websocket
 
     async def delay(self, request: web.Request) -> web.Response:
-        del request
-        self._record("cancelled_candidate")
-        await asyncio.sleep(30)
-        return web.json_response({"status": "completed"})
+        self._record_arrival(request, "delayed_http", None)
+        self.delayed_request_arrived.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            self.record("mock_handler_cancelled", phase="cancellation")
+            raise
+        raise AssertionError("unreleased cancellation barrier")
 
 
-def _percentile(samples: list[float], percentile: float) -> float | None:
-    if not samples:
-        return None
+def _latency_percentiles(samples: list[float]) -> dict[str, float | None]:
     ordered = sorted(samples)
-    index = min(len(ordered) - 1, max(0, int((len(ordered) * percentile + 0.999999))))
-    return ordered[index]
+    return {
+        label: ordered[math.ceil(quantile * len(ordered)) - 1] if ordered else None
+        for label, quantile in (("p50", 0.50), ("p95", 0.95), ("p99", 0.99))
+    }
 
 
-def _account(account_id: str, status: AccountStatus) -> Account:
+def _headers(phase: str, client: int) -> dict[str, str]:
+    return {"X-Qualification-Phase": phase, "X-Qualification-Client": str(client)}
+
+
+def _account(account_id: str, status: AccountStatus, encryptor: TokenEncryptor) -> Account:
     return Account(
         id=account_id,
         chatgpt_account_id=f"workspace-{account_id}",
         email=f"{account_id}@example.invalid",
         plan_type="plus",
-        access_token_encrypted=b"synthetic-access-token",
-        refresh_token_encrypted=b"synthetic-refresh-token",
-        id_token_encrypted=b"synthetic-id-token",
+        access_token_encrypted=encryptor.encrypt("synthetic-access-token"),
+        refresh_token_encrypted=encryptor.encrypt("synthetic-refresh-token"),
+        id_token_encrypted=encryptor.encrypt("synthetic-id-token"),
         last_refresh=datetime.fromtimestamp(0, UTC),
         status=status,
         deactivation_reason=None,
@@ -251,311 +263,369 @@ def _account(account_id: str, status: AccountStatus) -> Account:
 
 @dataclass
 class Harness:
-    clock: VirtualClock
     upstream: MockUpstream
     balancer: LoadBalancer
     active: Account
     paused: Account
-    degraded_transitions: list[str]
+    observed_account_tier: int = 0
+
+    @property
+    def clock(self) -> VirtualClock:
+        return self.upstream.clock
 
     async def seed_backoff(self) -> float:
         for _ in range(3):
             await self.balancer.record_error_backoff(self.active)
+        expected_deadline = self.clock.time() + 120.0
+        assert self.deadline() == expected_deadline
+        self.upstream.record("backoff_seeded", deadline=expected_deadline, errors=3)
+        return expected_deadline
+
+    def deadline(self) -> float | None:
         runtime = self.balancer._runtime[self.active.id]
-        deadline = _transient_backoff_deadline(
-            SimpleNamespace(error_count=runtime.error_count, last_error_at=runtime.last_error_at)
-        )
-        if deadline is None:
-            raise AssertionError("record_error_backoff did not create a deadline")
-        return deadline
-
-    async def select(self, *, hard_owner: bool = False, with_lease: bool = False) -> Any:
-        options: dict[str, Any] = {
-            "routing_strategy": "usage_weighted",
-            "required_account_id": self.active.id if hard_owner else None,
-            "required_account_is_ownership_constraint": hard_owner,
-            "required_continuity_owner": hard_owner,
-        }
-        if with_lease:
-            options.update(
-                lease_kind="stream",
-                estimated_lease_tokens=1.0,
-                concurrency_caps=AccountConcurrencyCaps(response_create_limit=0, stream_limit=128),
+        return _transient_backoff_deadline(
+            AccountState(
+                account_id=self.active.id,
+                status=self.active.status,
+                error_count=runtime.error_count,
+                last_error_at=runtime.last_error_at,
             )
-        return await self.balancer.select_account(**options)
+        )
+
+    async def select(
+        self,
+        phase: str,
+        client: int,
+        *,
+        hard_owner: bool = False,
+        stream_limit: int,
+    ) -> AccountSelection:
+        selection = await self.balancer.select_account(
+            routing_strategy="usage_weighted",
+            required_account_id=self.active.id if hard_owner else None,
+            required_account_is_ownership_constraint=hard_owner,
+            required_continuity_owner=hard_owner,
+            lease_kind="stream",
+            estimated_lease_tokens=1.0,
+            concurrency_caps=AccountConcurrencyCaps(response_create_limit=0, stream_limit=stream_limit),
+        )
+        _, leases, _ = await self.balancer.account_pressure_snapshot(self.active.id)
+        runtime = self.balancer._runtime.get(self.active.id)
+        if runtime is not None and runtime.health_tier != self.observed_account_tier:
+            self.upstream.record(
+                "account_health_tier_transition",
+                before=self.observed_account_tier,
+                after=runtime.health_tier,
+            )
+            self.observed_account_tier = runtime.health_tier
+        self.upstream.record(
+            "selection",
+            phase=phase,
+            client=client,
+            hard_owner=hard_owner,
+            account_id=selection.account.id if selection.account is not None else None,
+            error_code=selection.error_code,
+            error_message=selection.error_message,
+            resets_at=selection.resets_at,
+            stream_leases=leases,
+        )
+        return selection
 
 
-def _make_harness() -> Harness:
-    clock = VirtualClock()
+@asynccontextmanager
+async def _scenario(*, clock_start: float = 1_000.0) -> AsyncIterator[Harness]:
+    clock = VirtualClock(clock_start)
     upstream = MockUpstream(clock)
-    active = _account("active", AccountStatus.ACTIVE)
-    paused = _account("paused", AccountStatus.PAUSED)
+    encryptor = TokenEncryptor(key=Fernet.generate_key())
+    active = _account("active", AccountStatus.ACTIVE, encryptor)
+    paused = _account("paused", AccountStatus.PAUSED, encryptor)
     accounts = AccountsRepository([paused, active])
     usage = UsageRepository()
     sticky = StickyRepository()
-    degraded: list[str] = []
-
-    # ``select_account`` has a default real-clock read in nested strategy
-    # helpers. Redirect that one module-level read to the same virtual clock so
-    # every production selector decision observes the experiment's timeline.
-    balancer_logic.time.time = clock.time
-    load_balancer_module.get_settings = lambda: SimpleNamespace(circuit_breaker_enabled=False)  # type: ignore[assignment]
-    load_balancer_module.set_degraded = degraded.append  # type: ignore[assignment]
-
-    load_balancer_module.set_normal = lambda: None  # type: ignore[assignment]
-    balancer = LoadBalancer(
-        lambda: repositories(accounts, usage, sticky),
-        clock=clock,
-    )
+    balancer = LoadBalancer(lambda: repositories(accounts, usage, sticky), encryptor=encryptor, clock=clock)
     balancer._selection_inputs_cache = AccountSelectionCache(ttl_seconds=0)
-    return Harness(clock, upstream, balancer, active, paused, degraded)
+
+    def set_degraded(reason: str | None = None) -> None:
+        upstream.record("set_degraded_call", reason=reason)
+        before = degradation.get_status()["level"]
+        degradation.set_degraded(reason)
+        after = degradation.get_status()["level"]
+        if before != after:
+            upstream.record("degradation_transition", before=before, after=after)
+
+    def set_normal() -> None:
+        before = degradation.get_status()["level"]
+        degradation.set_normal()
+        after = degradation.get_status()["level"]
+        if before != after:
+            upstream.record("degradation_transition", before=before, after=after)
+
+    degradation.set_normal()
+    await upstream.start()
+    try:
+        # Some nested strategy calls read logic.time.time() directly. Keep
+        # their timeline consistent without changing the process-wide clock.
+        with (
+            patch.object(balancer_logic, "time", SimpleNamespace(time=clock.time)),
+            patch.object(load_balancer_module, "set_degraded", set_degraded),
+            patch.object(load_balancer_module, "set_normal", set_normal),
+        ):
+            yield Harness(upstream, balancer, active, paused)
+    finally:
+        await upstream.close()
+        degradation.set_normal()
 
 
-async def _send_http(session: ClientSession, harness: Harness) -> int:
-    async with session.post(f"{harness.upstream.base_url}/responses") as response:
-        await response.read()
-        return response.status
-
-
-async def _ordinary_profile(harness: Harness, clients: int) -> dict[str, Any]:
-    deadline = await harness.seed_backoff()
-    caps = {"clients": clients, "deadline": deadline}
-    started_at = harness.clock.time()
-    wall_started_at = time.perf_counter()
-    selection_attempts = 0
-    transient_errors = 0
-    no_account_errors = 0
-    successful_requests = 0
-    failed_requests = 0
-    recovery_latencies: list[float] = []
-    async with ClientSession() as session:
-        wait_until: float | None = None
-        for _round_number in range(120):
-
-            async def attempt() -> None:
-                nonlocal selection_attempts, transient_errors, no_account_errors, wait_until
-                selection = await harness.select()
-                selection_attempts += 1
-                if selection.account is None:
-                    if selection.error_code == "transient_backoff":
-                        transient_errors += 1
-                        if selection.resets_at is not None:
-                            wait_until = float(selection.resets_at)
-                    if selection.error_message and "No available accounts" in selection.error_message:
-                        no_account_errors += 1
-                    return
-                await harness.balancer.release_account_lease(selection.lease)
-
-            await asyncio.gather(*(attempt() for _ in range(clients)))
-            if wait_until is not None:
-                harness.clock.value = wait_until
-                break
-            harness.clock.advance(1.0)
-
-        harness.clock.value = deadline - 0.001
-        early = await harness.select()
-        early_unavailable = early.account is None
-        await harness.balancer.release_account_lease(early.lease)
-
-        harness.clock.value = deadline
-
-        async def recovery_attempt() -> None:
-            nonlocal successful_requests, failed_requests, selection_attempts
-            selection = await harness.select()
-            selection_attempts += 1
-            if selection.account is None:
-                failed_requests += 1
-                return
-            status = await _send_http(session, harness)
-            if status == 200:
-                successful_requests += 1
-                recovery_latencies.append(harness.clock.time() - started_at)
-                await harness.balancer.record_success(selection.account)
-            else:
-                failed_requests += 1
-            await harness.balancer.release_account_lease(selection.lease)
-
-        await asyncio.gather(*(recovery_attempt() for _ in range(clients)))
-
-        boundary = await harness.select()
-        boundary_available = boundary.account is not None
-        await harness.balancer.release_account_lease(boundary.lease)
-
-    return {
-        **caps,
-        "selection_attempts": selection_attempts,
-        "transient_backoff_errors": transient_errors,
-        "generic_no_account_errors": no_account_errors,
-        "upstream_attempts": sum(event["kind"] == "http" for event in harness.upstream.events),
-        "successful_requests": successful_requests,
-        "failed_requests": failed_requests,
-        "recovery_latency_p50_seconds": _percentile(recovery_latencies, 0.50),
-        "recovery_latency_p95_seconds": _percentile(recovery_latencies, 0.95),
-        "recovery_latency_p99_seconds": _percentile(recovery_latencies, 0.99),
-        "wall_elapsed_seconds": round(time.perf_counter() - wall_started_at, 6),
-        "upstream_attempts_per_virtual_second": round(
-            sum(event["kind"] == "http" for event in harness.upstream.events) / max(1.0, deadline - started_at),
-            6,
-        ),
-        "retry_budget_supported": False,
-        "retry_budget_exhausted": None,
-        "peak_concurrent_leases": 0,
-        "early_deadline_unavailable": early_unavailable,
-        "at_deadline_available": boundary_available,
-        "paused_status_preserved": harness.paused.status == AccountStatus.PAUSED,
-        "degraded_transitions": len(harness.degraded_transitions),
-    }
-
-
-async def _hard_owner_scenario(harness: Harness) -> dict[str, Any]:
-    deadline_before = await harness.seed_backoff()
-    harness.upstream.overloaded = True
-    hard_owner_attempts = 0
-    failed_requests = 0
-    deadlines: list[float] = [deadline_before]
-    start_time = harness.clock.time()
-    peak_concurrent_leases = 0
-    async with ClientSession() as session:
-        for second in range(8):
-            harness.clock.value = start_time + second
-
-            async def hard_attempt() -> None:
-                nonlocal hard_owner_attempts, failed_requests
-                selection = await harness.select(hard_owner=True, with_lease=True)
-                if selection.account is None:
-                    failed_requests += 1
-                    return
-                hard_owner_attempts += 1
-                nonlocal peak_concurrent_leases
-                pressure = await harness.balancer.account_pressure_snapshot(harness.active.id)
-                peak_concurrent_leases = max(peak_concurrent_leases, pressure[1])
-                status = await _send_http(session, harness)
-                if status >= 500:
-                    await harness.balancer.record_error_backoff(selection.account)
-                await harness.balancer.release_account_lease(selection.lease)
-
-            await asyncio.gather(*(hard_attempt() for _ in range(4)))
-            runtime = harness.balancer._runtime[harness.active.id]
-            current_deadline = _transient_backoff_deadline(
-                SimpleNamespace(error_count=runtime.error_count, last_error_at=runtime.last_error_at)
-            )
-            if current_deadline is not None and current_deadline > deadlines[-1]:
-                deadlines.append(current_deadline)
-
-        harness.upstream.overloaded = False
-        final_deadline = deadlines[-1]
-        harness.clock.value = final_deadline
-        recovery = await harness.select()
-        recovered = recovery.account is not None
-        await harness.balancer.release_account_lease(recovery.lease)
-
-    return {
-        "hard_owner_attempts": hard_owner_attempts,
-        "hard_owner_failed_requests": failed_requests,
-        "hard_owner_attempts_per_virtual_second": round(hard_owner_attempts / 8.0, 6),
-        "hard_owner_peak_concurrent_leases": peak_concurrent_leases,
-        "deadline_initial": deadline_before,
-        "deadline_final": deadlines[-1],
-        "deadline_extensions": max(0, len(deadlines) - 1),
-        "deadline_extension_seconds": deadlines[-1] - deadline_before,
-        "ordinary_recovery_at_final_deadline": recovered,
-        "retry_budget_supported": False,
-        "retry_budget_exhausted": None,
-        "upstream_attempts": sum(event["kind"] == "http" for event in harness.upstream.events),
-        "degraded_transitions": len(harness.degraded_transitions),
-    }
-
-
-async def _transport_and_cancellation(harness: Harness) -> dict[str, Any]:
-    harness.upstream.overloaded = False
-    deadline = await harness.seed_backoff()
-    harness.clock.value = deadline
-    statuses: dict[str, int] = {}
-    async with ClientSession() as session:
-        selection = await harness.select(with_lease=True, hard_owner=True)
-        if selection.account is None:
-            raise AssertionError("transport scenario could not select the recovered account")
-        async with session.get(f"{harness.upstream.base_url}/sse") as response:
+async def _send_http(
+    session: ClientSession,
+    harness: Harness,
+    selection: AccountSelection,
+    phase: str,
+    client: int,
+) -> None:
+    account = selection.account
+    if account is None:
+        return
+    try:
+        async with session.post(f"{harness.upstream.base_url}/responses", headers=_headers(phase, client)) as response:
             await response.read()
-            statuses["sse"] = response.status
+            harness.upstream.record("client_response", phase=phase, client=client, status=response.status)
+            if response.status >= 500:
+                await harness.balancer.record_error_backoff(account)
+            elif response.status == 200:
+                await harness.balancer.record_success(account)
+    finally:
         await harness.balancer.release_account_lease(selection.lease)
 
-        selection = await harness.select(with_lease=True, hard_owner=True)
-        if selection.account is None:
-            raise AssertionError("websocket scenario could not select the recovered account")
-        async with session.ws_connect(f"{harness.upstream.base_url}/ws") as websocket:
-            message = await websocket.receive()
-            statuses["websocket"] = 200 if message.type == WSMsgType.TEXT else 500
-        await harness.balancer.release_account_lease(selection.lease)
 
-        selection = await harness.select(with_lease=True, hard_owner=True)
-        if selection.account is None:
-            raise AssertionError("cancellation scenario could not select the recovered account")
-        request = asyncio.create_task(session.post(f"{harness.upstream.base_url}/delay"))
-        await asyncio.sleep(0)
-        request.cancel()
-        try:
-            await request
-        except asyncio.CancelledError:
-            pass
-        await harness.balancer.release_account_lease(selection.lease)
-        pressure = await harness.balancer.account_pressure_snapshot(harness.active.id)
-
+def _metrics(events: list[dict[str, Any]], *, phase: str | None = None) -> dict[str, Any]:
+    per_request = [event for event in events if phase is None or event.get("phase") == phase]
+    selections = [event for event in per_request if event["kind"] == "selection"]
+    selection_failures = [event for event in selections if event["account_id"] is None]
+    arrivals = [event for event in per_request if event["kind"] == "upstream_arrival"]
+    arrival_buckets: dict[int, int] = {}
+    for arrival in arrivals:
+        second = math.floor(arrival["wall_seconds"])
+        arrival_buckets[second] = arrival_buckets.get(second, 0) + 1
     return {
-        "transport_statuses": statuses,
-        "leases_after_cancellation": pressure[1],
-        "cancellation_released_lease": pressure[1] == 0,
+        "selection_attempts": len(selections),
+        "selection_failures": len(selection_failures),
+        "selection_failure_codes": {
+            code: sum((event["error_code"] or "untyped") == code for event in selection_failures)
+            for code in sorted({event["error_code"] or "untyped" for event in selection_failures})
+        },
+        "generic_no_account_errors": sum(
+            "No available accounts" in (event["error_message"] or "") for event in selection_failures
+        ),
+        "upstream_attempts": len(arrivals),
+        "upstream_failures": sum(event["status"] is not None and event["status"] >= 400 for event in arrivals),
+        "successful_responses": sum(
+            event["kind"] == "client_response" and 200 <= event["status"] < 300 for event in per_request
+        ),
+        "cancellations": sum(event["kind"] == "client_cancelled" for event in per_request),
+        "upstream_attempts_per_wall_second_bucket": arrival_buckets,
+        "peak_concurrent_stream_leases": max((event["stream_leases"] for event in selections), default=0),
     }
+
+
+async def _result(harness: Harness) -> dict[str, Any]:
+    events = harness.upstream.events
+    _, remaining_leases, _ = await harness.balancer.account_pressure_snapshot(harness.active.id)
+    return {
+        "metrics": {
+            **_metrics(events),
+            "set_degraded_calls": sum(event["kind"] == "set_degraded_call" for event in events),
+            "degradation_transitions": sum(event["kind"] == "degradation_transition" for event in events),
+            "transitions_to_degraded": sum(
+                event["kind"] == "degradation_transition" and event["after"] == "degraded" for event in events
+            ),
+            "observed_account_health_tier_transitions": sum(
+                event["kind"] == "account_health_tier_transition" for event in events
+            ),
+            "final_global_health": degradation.get_status()["level"],
+            "remaining_stream_leases": remaining_leases,
+        },
+        "paused_status_preserved": harness.paused.status == AccountStatus.PAUSED,
+        "events": events,
+    }
+
+
+async def _ordinary_profile(clients: int) -> dict[str, Any]:
+    async with _scenario() as harness, ClientSession() as session:
+        deadline = await harness.seed_backoff()
+        started_at = harness.clock.time()
+        wall_started_at = time.perf_counter() - harness.upstream.started_at
+        pending = {client: started_at for client in range(clients)}
+
+        async def attempt(client: int) -> None:
+            selection = await harness.select("ordinary", client, stream_limit=clients)
+            if selection.account is not None:
+                del pending[client]
+                await _send_http(session, harness, selection, "ordinary", client)
+            else:
+                pending[client] = max(harness.clock.time() + 1.0, selection.resets_at or 0)
+
+        while pending:
+            next_attempt_at = min(pending.values())
+            if next_attempt_at > deadline + 2.0:
+                break
+            harness.clock.value = next_attempt_at
+            due = [client for client, at in pending.items() if at == next_attempt_at]
+            await asyncio.gather(*(attempt(client) for client in due))
+
+        successes = [
+            event for event in harness.upstream.events if event["kind"] == "client_response" and event["status"] == 200
+        ]
+        return {
+            "clients": clients,
+            "deadline": deadline,
+            "unrecovered_clients": sorted(pending),
+            "recovery_latency_virtual_seconds": _latency_percentiles(
+                [event["virtual_time"] - started_at for event in successes]
+            ),
+            "recovery_latency_wall_seconds": _latency_percentiles(
+                [event["wall_seconds"] - wall_started_at for event in successes]
+            ),
+            **await _result(harness),
+        }
+
+
+async def _boundary_profile(*, hard_owner: bool) -> dict[str, Any]:
+    async with _scenario(clock_start=1_000.25) as harness:
+        deadline = await harness.seed_backoff()
+        for phase, now in (("before_deadline", deadline - 0.001), ("at_deadline", deadline)):
+            harness.clock.value = now
+            selection = await harness.select(phase, 0, hard_owner=hard_owner, stream_limit=1)
+            await harness.balancer.release_account_lease(selection.lease)
+        return {"hard_owner": hard_owner, "deadline": deadline, **await _result(harness)}
+
+
+async def _mixed_overload_profile(clients: int = 4, rounds: int = 8) -> dict[str, Any]:
+    async with _scenario() as harness, ClientSession() as session:
+        deadline_before = await harness.seed_backoff()
+        harness.upstream.overloaded = True
+        deadlines = [deadline_before]
+        start = harness.clock.time()
+
+        async def attempt(phase: str, client: int, *, hard_owner: bool) -> None:
+            selection = await harness.select(phase, client, hard_owner=hard_owner, stream_limit=clients)
+            await _send_http(session, harness, selection, phase, client)
+
+        for second in range(rounds):
+            harness.clock.value = start + second
+            await asyncio.gather(
+                *(attempt("hard_owner_overload", client, hard_owner=True) for client in range(clients))
+            )
+            await attempt("ordinary_during_overload", clients, hard_owner=False)
+            deadline = harness.deadline()
+            if deadline is not None and deadline > deadlines[-1]:
+                deadlines.append(deadline)
+                harness.upstream.record("backoff_deadline_extended", deadline=deadline)
+        harness.upstream.overloaded = False
+        for phase, now in (("initial_deadline", deadline_before), ("current_deadline", deadlines[-1])):
+            harness.clock.value = now
+            await attempt(phase, clients, hard_owner=False)
+            await attempt(phase, 0, hard_owner=True)
+        return {
+            "owner_requests_during_overload": clients * rounds,
+            "stream_limit": clients,
+            "deadline_initial": deadline_before,
+            "deadline_final": deadlines[-1],
+            "deadline_extensions": len(deadlines) - 1,
+            "deadline_extension_seconds": deadlines[-1] - deadline_before,
+            "owner_during_overload": _metrics(harness.upstream.events, phase="hard_owner_overload"),
+            "ordinary_during_overload": _metrics(harness.upstream.events, phase="ordinary_during_overload"),
+            **await _result(harness),
+        }
+
+
+async def _cap_profile(stream_limit: int, clients: int = 32) -> dict[str, Any]:
+    async with _scenario() as harness, ClientSession() as session:
+        # Hold all granted leases until the whole batch has attempted
+        # production admission so the configured cap is necessarily tested.
+        selections = await asyncio.gather(
+            *(harness.select("cap", client, hard_owner=True, stream_limit=stream_limit) for client in range(clients))
+        )
+        await asyncio.gather(
+            *(_send_http(session, harness, selection, "cap", client) for client, selection in enumerate(selections))
+        )
+        return {"clients": clients, "stream_limit": stream_limit, **await _result(harness)}
+
+
+async def _socket_checks() -> dict[str, Any]:
+    async with _scenario() as harness, ClientSession() as session:
+        deadline = await harness.seed_backoff()
+        harness.clock.value = deadline
+        async with session.get(f"{harness.upstream.base_url}/sse", headers=_headers("sse", 0)) as response:
+            assert response.status == 200 and "response.completed" in await response.text()
+            harness.upstream.record("client_response", phase="sse", client=0, status=response.status)
+        async with session.ws_connect(f"{harness.upstream.base_url}/ws", headers=_headers("websocket", 0)) as websocket:
+            message = await websocket.receive()
+            assert message.type == WSMsgType.TEXT and json.loads(message.data)["type"] == "response.completed"
+            harness.upstream.record("client_response", phase="websocket", client=0, status=200)
+        selection = await harness.select("cancellation", 0, hard_owner=True, stream_limit=1)
+        assert selection.lease is not None
+
+        async def request() -> None:
+            async with session.post(
+                f"{harness.upstream.base_url}/delay", headers=_headers("cancellation", 0)
+            ) as response:
+                await response.read()
+
+        task = asyncio.create_task(request())
+        try:
+            await asyncio.wait_for(harness.upstream.delayed_request_arrived.wait(), timeout=5.0)
+            task.cancel()
+            (outcome,) = await asyncio.gather(task, return_exceptions=True)
+            assert isinstance(outcome, asyncio.CancelledError)
+            harness.upstream.record("client_cancelled", phase="cancellation", client=0)
+        finally:
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+            await harness.balancer.release_account_lease(selection.lease)
+        return {
+            "mock_arrival_confirmed_before_cancel": harness.upstream.delayed_request_arrived.is_set(),
+            "lease_cleanup_owner": "component_harness",
+            **await _result(harness),
+        }
 
 
 async def run(variant: str, clients: list[int]) -> dict[str, Any]:
-    all_events: list[dict[str, Any]] = []
-    profiles: list[dict[str, Any]] = []
-    for client_count in clients:
-        profile_harness = _make_harness()
-        await profile_harness.upstream.start()
-        try:
-            profile = await _ordinary_profile(profile_harness, client_count)
-            profiles.append(profile)
-        finally:
-            await profile_harness.upstream.close()
-    hard_harness = _make_harness()
-    await hard_harness.upstream.start()
-    try:
-        hard_owner = await _hard_owner_scenario(hard_harness)
-        all_events.extend(hard_harness.upstream.events)
-    finally:
-        await hard_harness.upstream.close()
-    transport_harness = _make_harness()
-    await transport_harness.upstream.start()
-    try:
-        transport = await _transport_and_cancellation(transport_harness)
-        all_events.extend(transport_harness.upstream.events)
-    finally:
-        await transport_harness.upstream.close()
     return {
         "variant": variant,
-        "scenario": "executable_load_balancer_with_local_mock_upstream",
-        "upstream": "aiohttp HTTP 503/200, SSE, WebSocket, and cancellation endpoints",
-        "profiles": profiles,
-        "hard_owner": hard_owner,
-        "transport": transport,
-        "mock_upstream_events": all_events,
+        "scope": "production_load_balancer_component",
+        "client_retry_policy": "Use resets_at when present, otherwise poll every virtual second",
+        "transport_retry_budget_tested": False,
+        "production_cancellation_cleanup_tested": False,
+        "ordinary_profiles": [await _ordinary_profile(count) for count in clients],
+        "boundary_profiles": [await _boundary_profile(hard_owner=owner) for owner in (False, True)],
+        "mixed_overload": await _mixed_overload_profile(),
+        "cap_profiles": [await _cap_profile(cap) for cap in (1, 2, 4)],
+        "loopback_socket_checks": await _socket_checks(),
     }
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--variant", required=True, choices=("baseline", "candidate"))
+    parser.add_argument("--variant", required=True, choices=("A", "B", "C", "R4", "baseline", "candidate"))
     parser.add_argument("--clients", default="1,4,8,16,32")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     clients = [int(value) for value in args.clients.split(",") if value]
     if not clients or any(value < 1 for value in clients):
-        raise SystemExit("--clients must contain positive integers")
-    result = asyncio.run(run(args.variant, clients))
-    args.output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps({"variant": args.variant, "profiles": len(result["profiles"])}, sort_keys=True))
+        parser.error("--clients must contain positive integers")
+    # Keep one structured event for each observation in the output, rather
+    # than printing thousands of repeated selector warning lines to stdout.
+    logging.basicConfig(level=logging.ERROR)
+    variant = {"baseline": "A", "candidate": "R4"}.get(args.variant, args.variant)
+    result = asyncio.run(run(variant, clients))
+    payload = json.dumps(result, separators=(",", ":")) + "\n"
+    if args.output.suffix == ".gz":
+        args.output.write_bytes(gzip.compress(payload.encode(), mtime=0))
+    else:
+        args.output.write_text(payload, encoding="utf-8")
+    print(json.dumps({"variant": variant, "profiles": len(result["ordinary_profiles"])}))
 
 
 if __name__ == "__main__":

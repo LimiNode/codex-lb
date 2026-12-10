@@ -1,0 +1,314 @@
+[
+    {
+        "Id": "sha256:093344377e618acab906a36a4ed23d23e4b2f0fd2882e38df545b170d4278832",
+        "RepoTags": [
+            "ghcr.io/soju06/codex-lb:1.25.0-beta.9"
+        ],
+        "RepoDigests": [
+            "ghcr.io/soju06/codex-lb@sha256:093344377e618acab906a36a4ed23d23e4b2f0fd2882e38df545b170d4278832"
+        ],
+        "Comment": "buildkit.dockerfile.v0",
+        "Created": "2026-09-14T02:31:34.187131633Z",
+        "Config": {
+            "User": "app",
+            "ExposedPorts": {
+                "1455/tcp": {},
+                "2455/tcp": {}
+            },
+            "Env": [
+                "PATH=/opt/venv/bin:/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                "PYTHON_VERSION=3.14.7",
+                "PYTHON_SHA256=3b48dac8fb59f62eaa67ac83c1eb12bda1b7a08406dd286e252c11a66be27f81",
+                "PYTHONDONTWRITEBYTECODE=1",
+                "PYTHONUNBUFFERED=1"
+            ],
+            "Cmd": [
+                "/app/scripts/docker-entrypoint.sh"
+            ],
+            "WorkingDir": "/app",
+            "Labels": {
+                "org.opencontainers.image.created": "2026-09-14T02:28:28.365Z",
+                "org.opencontainers.image.description": "Codex/ChatGPT multiple account load balancer & proxy with usage tracking, dashboard, and OpenCode-compatible endpoints",
+                "org.opencontainers.image.licenses": "MIT",
+                "org.opencontainers.image.revision": "69f128afcbc616d9f8e924ca6583f7031d75cf82",
+                "org.opencontainers.image.source": "https://github.com/Soju06/codex-lb",
+                "org.opencontainers.image.title": "codex-lb",
+                "org.opencontainers.image.url": "https://github.com/Soju06/codex-lb",
+                "org.opencontainers.image.version": "1.25.0-beta.9"
+            },
+            "ArgsEscaped": true
+        },
+        "Architecture": "amd64",
+        "Os": "linux",
+        "Size": 113103964,
+        "RootFS": {
+            "Type": "layers",
+            "Layers": [
+                "sha256:411a86676185cb54d695a805b238194a64e9b77e0c723f3802fbb87d333ea0b3",
+                "sha256:7e6a39b645ae2a5f2d1b60d5bdc539ba90db0e7c9f60e5c57827d8927d1bc1a9",
+                "sha256:72a7471afe641797484f21d643652177a22c3d632065d7c9867f21cff59b3fd9",
+                "sha256:d1fea40c1545e9eeb29a353d1131a521ae4bb0e794804ebe5f95984c329d7696",
+                "sha256:9e9784530257e45b3991b91ed0c7c66dde9ba4c19b5f1436524f786ca8ad9b6f",
+                "sha256:57b65b64fb77e20b2eb9a4ae9f8e12dec609b905a0d0c16f6308198bee97befd",
+                "sha256:1170a4dff8b492297dd3c3a9ac9e0edd2e27c53ba563423138b07abbf20ee064",
+                "sha256:0788515b4d748cd04ab174219d8f8267441818c67c65e6936a59f68ae414d6c4",
+                "sha256:1569330d1af63e52492078cc8119c34a6d876501f718df92667b22828273df19",
+                "sha256:83ce2b97c427bfc68a5b79992ebfb6ce080d971dbfad50be95d4a3f46ef10dc6",
+                "sha256:4c832c2ea3283a9b5094afba0e7ecffd0b6589ea58fffec41aa2978c0c95375e",
+                "sha256:7759ab2e8d2d9336987ea7e77d8ce6b822731990db71a7b26eec9508da7c008e",
+                "sha256:ace572d0e08222fc485a2f1f5119d484152f9e9bbdafe9ee4872ca6599b8e50f",
+                "sha256:930e8c9497eb7baa6ac494928e08977928ac13ad0dff9be382108d2b2c3de366",
+                "sha256:90320284e6f85a3d9472e1824d6b8835daab80b47f24f8829bff079580efe9c4",
+                "sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef"
+            ]
+        },
+        "Metadata": {
+            "LastTagTime": "2026-09-17T09:58:34.571009274Z"
+        },
+        "Descriptor": {
+            "mediaType": "application/vnd.oci.image.index.v1+json",
+            "digest": "sha256:093344377e618acab906a36a4ed23d23e4b2f0fd2882e38df545b170d4278832",
+            "size": 1609
+        },
+        "Identity": {
+            "Pull": [
+                {
+                    "Repository": "ghcr.io/soju06/codex-lb"
+                }
+            ]
+        }
+    },
+    {
+        "Id": "sha256:ba6a49f58df1da5b41ca124e7ee38836ff0902786ca6a7e7776b215e47c9544c",
+        "RepoTags": [
+            "liminode/codex-lb:1.25.0-beta.9-ln.4-ordinary"
+        ],
+        "RepoDigests": [
+            "liminode/codex-lb@sha256:ba6a49f58df1da5b41ca124e7ee38836ff0902786ca6a7e7776b215e47c9544c"
+        ],
+        "Comment": "buildkit.dockerfile.v0",
+        "Created": "2026-12-10T17:51:33.353546624Z",
+        "Config": {
+            "User": "app",
+            "ExposedPorts": {
+                "1455/tcp": {},
+                "2455/tcp": {}
+            },
+            "Env": [
+                "PATH=/opt/venv/bin:/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                "LANG=C.UTF-8",
+                "PYTHON_VERSION=3.14.11",
+                "PYTHON_SHA256=700b6544c39dab58dcde2d9358e77a3408995aa1bf9fa6eb51105432fe4e6335",
+                "PYTHONDONTWRITEBYTECODE=1",
+                "PYTHONUNBUFFERED=1"
+            ],
+            "Cmd": [
+                "/app/scripts/docker-entrypoint.sh"
+            ],
+            "WorkingDir": "/app",
+            "Labels": {
+                "org.opencontainers.image.revision": "2c9f9b3ae45c32236c78cf70146416fa06bd857f",
+                "org.opencontainers.image.source": "https://github.com/LimiNode/codex-lb",
+                "org.opencontainers.image.version": "1.25.0-beta.9-ln.4-ordinary"
+            },
+            "ArgsEscaped": true
+        },
+        "Architecture": "amd64",
+        "Os": "linux",
+        "Size": 109680483,
+        "RootFS": {
+            "Type": "layers",
+            "Layers": [
+                "sha256:54ae9782e24f4abba5eebc5cc388f983b590abb011b69f20e0e592240bb7a698",
+                "sha256:21501f1ab302210b5ff78610c3c53e62c25d78d7e59e1c0f7fdd85f5fec89050",
+                "sha256:57126596b1992318fdd695609ca5aaaec90619d53b18393984787758e4be5f18",
+                "sha256:a7751ac4c65d296fdbdec7320f38153bc91549facab878d5645b6dd1c61373f3",
+                "sha256:6bfc52ef741c512d3f9c4e656b5c32cbfac1cd7841fe9fa645091bb75e5a611c",
+                "sha256:0ea8909f14e50df515e01154fa1ff84046258d3be0711cc0a9874c9fbfafd73c",
+                "sha256:4cb65b0ab643ef8781d222b9fa9acd46f44519a0503081cfe5888e4a40f3751f",
+                "sha256:1af96eac70f7889b1a97e329350533816040433ca80b01c2e63f35a36b096a09",
+                "sha256:6cdf6f407341ee31408a6444b3f104ab632d356511c8be56a0c44dd593f1cc41",
+                "sha256:935888962edf87130df09c1d069bf073dda68ec86c4db3dcef536d31ddaed160",
+                "sha256:9b905fa2c6b5a3edf7aceb4154e881680e0c6505174323d28f43d7d468a2239b",
+                "sha256:1908ff17277a6e4bbb56d0cd091c04d7f62f0973e29272b25c4980eb5d3d5ea4",
+                "sha256:379bffa16282d2a0bc0ddecf2f33e05f59cbff144136a0f4570af2b20a3b78cd",
+                "sha256:7a52249770d46f618c7d0bfc736992ef8eeee7cd805636775673e34eabfd6a28",
+                "sha256:873b1355526a4178548de1ae8075c55036bf3d099853811bd7432e657bbcb0db",
+                "sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef"
+            ]
+        },
+        "Metadata": {
+            "LastTagTime": "2026-12-10T17:51:44.745509207Z"
+        },
+        "Descriptor": {
+            "mediaType": "application/vnd.oci.image.index.v1+json",
+            "digest": "sha256:ba6a49f58df1da5b41ca124e7ee38836ff0902786ca6a7e7776b215e47c9544c",
+            "size": 856
+        },
+        "Identity": {
+            "Build": [
+                {
+                    "Ref": "5p99cubuelxetyo37znn8fntb",
+                    "CreatedAt": "2026-12-10T17:51:49.943623777Z"
+                }
+            ]
+        }
+    },
+    {
+        "Id": "sha256:b236db5c7b53f4068e135133e8c83a81a439bb699d3101c02a591e7384ca2793",
+        "RepoTags": [
+            "liminode/codex-lb:1.25.0-beta.9-ln.4"
+        ],
+        "RepoDigests": [
+            "liminode/codex-lb@sha256:b236db5c7b53f4068e135133e8c83a81a439bb699d3101c02a591e7384ca2793"
+        ],
+        "Comment": "buildkit.dockerfile.v0",
+        "Created": "2026-12-10T17:54:58.838615877Z",
+        "Config": {
+            "User": "app",
+            "ExposedPorts": {
+                "1455/tcp": {},
+                "2455/tcp": {}
+            },
+            "Env": [
+                "PATH=/opt/venv/bin:/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                "LANG=C.UTF-8",
+                "PYTHON_VERSION=3.14.11",
+                "PYTHON_SHA256=700b6544c39dab58dcde2d9358e77a3408995aa1bf9fa6eb51105432fe4e6335",
+                "PYTHONDONTWRITEBYTECODE=1",
+                "PYTHONUNBUFFERED=1"
+            ],
+            "Cmd": [
+                "/app/scripts/docker-entrypoint.sh"
+            ],
+            "WorkingDir": "/app",
+            "Labels": {
+                "org.opencontainers.image.revision": "a41e7600f5ad9c1aaca1129cc265aa6316ecadf6",
+                "org.opencontainers.image.source": "https://github.com/LimiNode/codex-lb",
+                "org.opencontainers.image.version": "1.25.0-beta.9-ln.4"
+            },
+            "ArgsEscaped": true
+        },
+        "Architecture": "amd64",
+        "Os": "linux",
+        "Size": 109686541,
+        "RootFS": {
+            "Type": "layers",
+            "Layers": [
+                "sha256:54ae9782e24f4abba5eebc5cc388f983b590abb011b69f20e0e592240bb7a698",
+                "sha256:21501f1ab302210b5ff78610c3c53e62c25d78d7e59e1c0f7fdd85f5fec89050",
+                "sha256:57126596b1992318fdd695609ca5aaaec90619d53b18393984787758e4be5f18",
+                "sha256:a7751ac4c65d296fdbdec7320f38153bc91549facab878d5645b6dd1c61373f3",
+                "sha256:6bfc52ef741c512d3f9c4e656b5c32cbfac1cd7841fe9fa645091bb75e5a611c",
+                "sha256:a0a48613b6323e96b2b17a0d8277d66269d24223b22dc82185e9b6ab5662ccfb",
+                "sha256:c7d99508a6f5abd40e8424e334abd08b1e6a4dc5cd018fb0cf886a3406419233",
+                "sha256:9613ec62ebc1f4c08a11875bd0c3d81c1031574903b8944162578f2829064cd8",
+                "sha256:1d77727f3b0b72b2dca789dcf836b01f5cb32506510604172a7ac998cc65deae",
+                "sha256:30f8f5ba00368d16532153419a085a92300dce2b3138977e0454490fb0b744ee",
+                "sha256:5404fa62b1fd93f8a4c45832c0f6f2bd488f5fbe705d8e5100b5e5c05ae5f5f0",
+                "sha256:35d03c099c258607d3ce2c958bcda5231fa900d978cb0c3c7a9c689af6e52bda",
+                "sha256:61a2dfd564642975686e342e3b362dd16ceb4739f59cc92606d94507bf2aea6f",
+                "sha256:461b7220a3428b63eeed0c253b85cc56b6571a418f336b004e8b422d499dcd35",
+                "sha256:a2fd14615cf93a3bfceb4d3abff42c76429e0a5aa8cd20cfd02f67b7eec81faa",
+                "sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef"
+            ]
+        },
+        "Metadata": {
+            "LastTagTime": "2026-12-10T17:55:10.239595965Z"
+        },
+        "Descriptor": {
+            "mediaType": "application/vnd.oci.image.index.v1+json",
+            "digest": "sha256:b236db5c7b53f4068e135133e8c83a81a439bb699d3101c02a591e7384ca2793",
+            "size": 856
+        },
+        "Identity": {
+            "Build": [
+                {
+                    "Ref": "im7vvzvrblq710m65vjavz6ln",
+                    "CreatedAt": "2026-12-10T17:55:14.026298292Z"
+                }
+            ]
+        }
+    },
+    {
+        "Id": "sha256:949a28c9278a05c33bc884cf87fd5063d072dcecd40989066b7d11ead3857f56",
+        "RepoTags": [
+            "liminode/codex-lb:1.25.0-beta.9-ln.3"
+        ],
+        "RepoDigests": [
+            "liminode/codex-lb@sha256:949a28c9278a05c33bc884cf87fd5063d072dcecd40989066b7d11ead3857f56"
+        ],
+        "Comment": "buildkit.dockerfile.v0",
+        "Created": "2026-12-08T19:27:19.781736099Z",
+        "Config": {
+            "User": "app",
+            "ExposedPorts": {
+                "1455/tcp": {},
+                "2455/tcp": {}
+            },
+            "Env": [
+                "PATH=/opt/venv/bin:/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                "LANG=C.UTF-8",
+                "PYTHON_VERSION=3.14.10",
+                "PYTHON_SHA256=de414a57119abef52784d8993e341d53aed635fc2b05c2607d9f98a2c5b72032",
+                "PYTHONDONTWRITEBYTECODE=1",
+                "PYTHONUNBUFFERED=1"
+            ],
+            "Cmd": [
+                "/app/scripts/docker-entrypoint.sh"
+            ],
+            "WorkingDir": "/app",
+            "Labels": {
+                "org.opencontainers.image.revision": "e9154248",
+                "org.opencontainers.image.source": "https://github.com/LimiNode/codex-lb/tree/e9154248",
+                "org.opencontainers.image.version": "1.25.0-beta.9-ln.3"
+            },
+            "ArgsEscaped": true
+        },
+        "Architecture": "amd64",
+        "Os": "linux",
+        "Size": 114426208,
+        "RootFS": {
+            "Type": "layers",
+            "Layers": [
+                "sha256:54ae9782e24f4abba5eebc5cc388f983b590abb011b69f20e0e592240bb7a698",
+                "sha256:8bea222313c7296f62918d55ac0a8ed2750184bb9e2717dcf3bfb68d3195cc1c",
+                "sha256:1d5b23e30cf63ea2c6cb303d3979cd0a8bd9e2c1ba62495189a4021d03885100",
+                "sha256:3223e9c6758174b7f807578b5dfb2d38592858e8c367abcc7aa6ff8ac614d66a",
+                "sha256:2a3096aa7e1943c597400f4a4f8aa357fe7890b7bf1df5ae6f925a7d35893373",
+                "sha256:0dae36bf346dbc28d17fcd50cac7c731a4aee201858737f0e7a1ee96732ba927",
+                "sha256:7b903a76b1f1ef07f158b0905de40f7bb7eea2c677f2618e6d7d47a6223bc842",
+                "sha256:fc8bab00c8830d1c95ae1a4f1454251c6dc2eea957732c124a064bfd4b135190",
+                "sha256:bca83e7628090f6a59f9ea8fde68d44013e7804b8868ed9e31bdea6072cd3a88",
+                "sha256:dc573b9b6f7d3c76eea01ec4abc564e7dc807ca3d389dcdb0375e1db84876ed0",
+                "sha256:c45792dde074491e2ead0efdf2bb03c7f3e79436c1c6bf657221ed6eadc40d28",
+                "sha256:735ce7b5f113017a78774a8dc2f0ef08b5135af2c183515e05caf8447bff5389",
+                "sha256:06fefb727728e4ae7f59ede840f66e6df92c71c7c16621db8135f68b62667ec3",
+                "sha256:915574673d79d1aed0f0eca012cb070705e9fced4d2387fb8f0f451c37010e87",
+                "sha256:55cfa8ea5a87409274d18ebc421f75e77bb70b3992c799919e2c3443bcf5e9ed",
+                "sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef"
+            ]
+        },
+        "Metadata": {
+            "LastTagTime": "2026-12-08T19:27:30.127831723Z"
+        },
+        "Descriptor": {
+            "mediaType": "application/vnd.oci.image.index.v1+json",
+            "digest": "sha256:949a28c9278a05c33bc884cf87fd5063d072dcecd40989066b7d11ead3857f56",
+            "size": 856
+        },
+        "Identity": {
+            "Pull": [
+                {
+                    "Repository": "docker.io/liminode/codex-lb"
+                }
+            ],
+            "Build": [
+                {
+                    "Ref": "6vhe6cft6d2cbxx1sg0gonwkp",
+                    "CreatedAt": "2026-12-08T19:27:34.346673594Z"
+                }
+            ]
+        }
+    }
+]

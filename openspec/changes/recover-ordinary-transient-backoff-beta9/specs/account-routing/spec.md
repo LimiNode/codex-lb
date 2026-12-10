@@ -31,11 +31,12 @@ NOT enter global degraded mode solely for this temporary local state.
 
 ### Requirement: Proven hard owners remain bound during transient backoff
 
-When ownership restricts a request to one account and that account otherwise
-qualifies for admission but is inside local transient error backoff, selection
-MUST return `transient_backoff` with the owner's retry deadline. The request
-MUST NOT be dispatched upstream during the active backoff, and ownership MUST
-remain bound to that account. The transport MUST preserve the retry deadline
+When a request enters account selection with ownership restricted to one
+account and that account otherwise qualifies for admission but is inside
+local transient error backoff, selection MUST return `transient_backoff`
+with the owner's retry deadline. The failed selection MUST NOT dispatch
+the request upstream, and ownership MUST remain bound to that account.
+The transport MUST preserve the retry deadline
 on a terminal transient-backoff error and MUST apply its existing request
 budget to any wait before re-selection.
 

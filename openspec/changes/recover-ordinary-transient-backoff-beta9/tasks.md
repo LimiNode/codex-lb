@@ -38,18 +38,20 @@
       against the same local mock upstream at 1/4/8/16/32 clients.
 - [x] 4.3 Preserve raw baseline/candidate results and image inspect output.
 - [ ] 4.4 Run full proxy-route retry-budget qualification and hosted Linux CI.
-- [ ] 4.5 Decide whether hard-owner deadline extension needs a bounded retry
+- [x] 4.5 Decide whether hard-owner deadline extension needs a bounded retry
       coordination change after a full route-level experiment.
 
 ## R5 recovery policy
 
-- [ ] 5.1 Preserve the R4 control and prepare independent beta.9, ordinary-only,
+- [x] 5.1 Preserve the R4 control and prepare independent beta.9, ordinary-only,
       and ordinary plus hard-owner candidates.
-- [ ] 5.2 Keep proven continuity ownership during transient backoff and carry
-      its deadline through the existing transport retry budget.
-- [ ] 5.3 Record selection, upstream, cancellation, and degradation events
+- [x] 5.2 Keep proven continuity ownership during transient backoff and carry
+      its deadline through the existing transport retry budget on fresh selection.
+- [x] 5.3 Record selection, upstream, cancellation, and degradation events
       separately and repeat the component comparison in Linux.
-- [ ] 5.4 Qualify production proxy routes, including deadline waiting, budget
+- [x] 5.4 Qualify fresh selections on production proxy routes, including deadline waiting, budget
       exhaustion, cancellation, concurrency limits, and ownership.
-- [ ] 5.5 Check Actions availability, build versioned images, and verify
+- [x] 5.5 Check Actions availability, build versioned images, and verify
       isolated upgrade and rollback.
+- [ ] 5.6 Qualify warm-connection reuse paths that do not re-enter selection
+      before considering C for deployment.

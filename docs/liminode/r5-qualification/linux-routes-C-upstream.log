@@ -1,0 +1,14 @@
+..                                                                       [100%]
+=============================== warnings summary ===============================
+tests/integration/test_overload_recovery_policy.py::test_retry_after_is_obeyed_for_a_continuation
+  /opt/test-venv/lib/python3.14/site-packages/starlette/testclient.py:53: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = Callable[[], AbstractContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+==================================== PASSES ====================================
+________________ test_retry_after_is_obeyed_for_a_continuation _________________
+___________ test_sustained_http_503_is_bounded_and_recovers_on_owner ___________
+=========================== short test summary info ============================
+PASSED tests/integration/test_overload_recovery_policy.py::test_retry_after_is_obeyed_for_a_continuation
+PASSED tests/integration/test_overload_recovery_policy.py::test_sustained_http_503_is_bounded_and_recovers_on_owner
+2 passed, 16 deselected, 1 warning in 36.02s
