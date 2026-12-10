@@ -1,0 +1,80 @@
+FF..                                                                     [100%]
+=================================== FAILURES ===================================
+_ test_native_ordinary_backoff_reports_deadline_and_recovers[post-capacity_weighted] _
+
+native_proxy = NativeProxy(url='http://127.0.0.1:42779', app=<fastapi.applications.FastAPI object at <address>>, client=<aiohttp.client.ClientSession object at <address>>, upstream_turns=[])
+transport = 'post', strategy = 'capacity_weighted'
+
+    @pytest.mark.parametrize("strategy", ["capacity_weighted", "relative_availability"])
+    @pytest.mark.parametrize("transport", ["post", "websocket"])
+    async def test_native_ordinary_backoff_reports_deadline_and_recovers(
+        native_proxy: NativeProxy, transport: Transport, strategy: str
+    ) -> None:
+        api_key = await native_proxy.configure(strategy)
+        deadline = await native_proxy.enter_backoff()
+        blocked = await native_proxy.turn(transport, api_key)
+        error = blocked.get("response", blocked)["error"]
+        assert error["code"] == "transient_backoff", blocked
+        if transport == "post":
+            assert blocked["type"] == "response.failed", blocked
+>       assert error["resets_at"] == math.ceil(deadline), blocked
+               ^^^^^^^^^^^^^^^^^^
+E       KeyError: 'resets_at'
+
+tests/integration/test_native_ordinary_backoff.py:212: KeyError
+------------------------------ Captured log call -------------------------------
+WARNING  app.core.balancer.logic:logic.py:649 Account selection blocked by transient backoff candidates=1 backoff_candidates=1 resets_at=1796928383 wait_seconds=30
+WARNING  app.core.balancer.logic:logic.py:649 Account selection blocked by transient backoff candidates=1 backoff_candidates=1 resets_at=1796928383 wait_seconds=30
+WARNING  app.core.balancer.logic:logic.py:649 Account selection blocked by transient backoff candidates=1 backoff_candidates=1 resets_at=1796928383 wait_seconds=30
+WARNING  app.core.balancer.logic:logic.py:649 Account selection blocked by transient backoff candidates=1 backoff_candidates=1 resets_at=1796928383 wait_seconds=30
+WARNING  app.core.balancer.logic:logic.py:649 Account selection blocked by transient backoff candidates=1 backoff_candidates=1 resets_at=1796928383 wait_seconds=30
+WARNING  app.core.balancer.logic:logic.py:649 Account selection blocked by transient backoff candidates=1 backoff_candidates=1 resets_at=1796928383 wait_seconds=30
+WARNING  app.core.balancer.logic:logic.py:649 Account selection blocked by transient backoff candidates=1 backoff_candidates=1 resets_at=1796928383 wait_seconds=30
+WARNING  app.core.balancer.logic:logic.py:649 Account selection blocked by transient backoff candidates=1 backoff_candidates=1 resets_at=1796928383 wait_seconds=30
+WARNING  app.modules.proxy.load_balancer:load_balancer.py:1000 No account selected strategy=capacity_weighted sticky=True model=gpt-6.2-sol error=Transient account backoff is active. Try again in 30s
+---------------------------- Captured log teardown -----------------------------
+WARNING  app.db.session:session.py:504 Cannot record a clean SQLite shutdown without the lifetime lock path=/tmp/codex-lb-tests-no58h0jt/codex-lb.db; the next startup will run the integrity check
+_ test_native_ordinary_backoff_reports_deadline_and_recovers[post-relative_availability] _
+
+native_proxy = NativeProxy(url='http://127.0.0.1:41965', app=<fastapi.applications.FastAPI object at <address>>, client=<aiohttp.client.ClientSession object at <address>>, upstream_turns=[])
+transport = 'post', strategy = 'relative_availability'
+
+    @pytest.mark.parametrize("strategy", ["capacity_weighted", "relative_availability"])
+    @pytest.mark.parametrize("transport", ["post", "websocket"])
+    async def test_native_ordinary_backoff_reports_deadline_and_recovers(
+        native_proxy: NativeProxy, transport: Transport, strategy: str
+    ) -> None:
+        api_key = await native_proxy.configure(strategy)
+        deadline = await native_proxy.enter_backoff()
+        blocked = await native_proxy.turn(transport, api_key)
+        error = blocked.get("response", blocked)["error"]
+        assert error["code"] == "transient_backoff", blocked
+        if transport == "post":
+            assert blocked["type"] == "response.failed", blocked
+>       assert error["resets_at"] == math.ceil(deadline), blocked
+               ^^^^^^^^^^^^^^^^^^
+E       KeyError: 'resets_at'
+
+tests/integration/test_native_ordinary_backoff.py:212: KeyError
+------------------------------ Captured log call -------------------------------
+WARNING  app.core.balancer.logic:logic.py:649 Account selection blocked by transient backoff candidates=1 backoff_candidates=1 resets_at=1796928396 wait_seconds=30
+WARNING  app.core.balancer.logic:logic.py:649 Account selection blocked by transient backoff candidates=1 backoff_candidates=1 resets_at=1796928396 wait_seconds=30
+WARNING  app.core.balancer.logic:logic.py:649 Account selection blocked by transient backoff candidates=1 backoff_candidates=1 resets_at=1796928396 wait_seconds=30
+WARNING  app.core.balancer.logic:logic.py:649 Account selection blocked by transient backoff candidates=1 backoff_candidates=1 resets_at=1796928396 wait_seconds=30
+WARNING  app.core.balancer.logic:logic.py:649 Account selection blocked by transient backoff candidates=1 backoff_candidates=1 resets_at=1796928396 wait_seconds=30
+WARNING  app.core.balancer.logic:logic.py:649 Account selection blocked by transient backoff candidates=1 backoff_candidates=1 resets_at=1796928396 wait_seconds=30
+WARNING  app.core.balancer.logic:logic.py:649 Account selection blocked by transient backoff candidates=1 backoff_candidates=1 resets_at=1796928396 wait_seconds=30
+WARNING  app.core.balancer.logic:logic.py:649 Account selection blocked by transient backoff candidates=1 backoff_candidates=1 resets_at=1796928396 wait_seconds=30
+WARNING  app.modules.proxy.load_balancer:load_balancer.py:1000 No account selected strategy=relative_availability sticky=True model=gpt-6.2-sol error=Transient account backoff is active. Try again in 30s
+---------------------------- Captured log teardown -----------------------------
+WARNING  app.db.session:session.py:504 Cannot record a clean SQLite shutdown without the lifetime lock path=/tmp/codex-lb-tests-no58h0jt/codex-lb.db; the next startup will run the integrity check
+=============================== warnings summary ===============================
+tests/integration/test_native_ordinary_backoff.py::test_native_ordinary_backoff_reports_deadline_and_recovers[post-capacity_weighted]
+  /opt/test-venv/lib/python3.14/site-packages/starlette/testclient.py:53: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = Callable[[], AbstractContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/integration/test_native_ordinary_backoff.py::test_native_ordinary_backoff_reports_deadline_and_recovers[post-capacity_weighted]
+FAILED tests/integration/test_native_ordinary_backoff.py::test_native_ordinary_backoff_reports_deadline_and_recovers[post-relative_availability]
+2 failed, 2 passed, 1 warning in 59.62s

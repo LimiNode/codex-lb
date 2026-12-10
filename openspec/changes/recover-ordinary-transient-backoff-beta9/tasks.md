@@ -6,6 +6,6 @@
 
 ## Qualification
 
-- [ ] 2.1 Verify the native Codex route with synthetic API-key auth and matching routing settings.
-- [ ] 2.2 Verify the original beta.9 negative control and compare routing safeguards.
-- [ ] 2.3 Record source identity, reproducible Linux evidence and rollout limitations.
+- [x] 2.1 Verify the native Codex route with synthetic API-key auth and matching routing settings.
+- [x] 2.2 Verify the original beta.9 negative control and compare routing safeguards.
+- [x] 2.3 Record source identity, reproducible Linux evidence and rollout limitations.
