@@ -410,29 +410,44 @@ async def _rollback_http_bridge_recovery_alias_before_submit(
     turn_state = receipt.alias_value
     key = _http_bridge_turn_state_alias_key(turn_state, session.key.api_key_id)
 
-    def still_owns_alias() -> bool:
+    def owns_alias_generation() -> bool:
         return (
             service._http_bridge_sessions.get(session.key) is session
-            and service._http_bridge_turn_state_index.get(key) == session.key
+            and session.durable_session_id == receipt.session_id
+            and session.durable_owner_epoch == receipt.owner_epoch
             and session.turn_state_alias_registration_generations.get(turn_state) == generation
         )
 
     async with service._http_bridge_lock:
-        if not still_owns_alias():
+        if not owns_alias_generation() or service._http_bridge_turn_state_index.get(key) != session.key:
             return False, None
-    rolled_back, cancellation = await _rollback_http_bridge_recovery_turn_state_registration(service, receipt)
+    try:
+        rolled_back, cancellation = await _rollback_http_bridge_recovery_turn_state_registration(service, receipt)
+    except Exception:
+        rolled_back = False
+        cancellation = None
+        logger.warning("Failed to restore durable HTTP bridge recovery alias before dispatch", exc_info=True)
     async with service._http_bridge_lock:
-        if not still_owns_alias():
+        if not owns_alias_generation():
             return rolled_back, cancellation
         session.turn_state_alias_registration_generations.pop(turn_state, None)
         session.downstream_turn_state_aliases.discard(turn_state)
         if session.downstream_turn_state == turn_state:
             session.downstream_turn_state = None
+        if service._http_bridge_turn_state_index.get(key) != session.key:
+            return rolled_back, cancellation
         service._http_bridge_turn_state_index.pop(key, None)
+        if not rolled_back:
+            # The provisional alias is no longer safe to route through. Drop
+            # the affected generation from admission while its reader drains
+            # turns that have already started upstream.
+            session.upstream_control.reconnect_requested = True
+            session.upstream_control.retire_after_drain = True
+            service._detach_http_bridge_session_locked(session.key, expected_session=session, mark_closed=False)
+            return False, cancellation
         prior_owner = before.owner
         if (
-            rolled_back
-            and prior_owner is not None
+            prior_owner is not None
             and prior_owner.durable_session_id == receipt.previous_alias_session_id
             and prior_owner.durable_owner_epoch == receipt.previous_alias_owner_epoch
             and service._http_bridge_sessions.get(prior_owner.key) is prior_owner

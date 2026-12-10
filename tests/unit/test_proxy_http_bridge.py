@@ -25983,11 +25983,15 @@ async def test_recovery_submit_owner_fence_rejection_retires_before_send() -> No
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("interruption", ["cancellation", "dispatch-backoff", "post-claim-backoff"])
-async def test_recovery_submit_interruption_after_alias_commit_restores_previous_owner(
+@pytest.mark.parametrize(
+    "interruption", ["cancellation", "dispatch-backoff", "post-claim-backoff", "rollback-error", "newer-owner"]
+)
+async def test_recovery_submit_interruption_after_alias_commit_preserves_ownership(
     monkeypatch: pytest.MonkeyPatch, interruption: str
 ) -> None:
     backoff = interruption != "cancellation"
+    rollback_error = interruption == "rollback-error"
+    newer_owner = interruption == "newer-owner"
     scheduler = _RecordingVirtualScheduler(VirtualClock())
     service = proxy_service.ProxyService(cast(Any, nullcontext()), scheduler=scheduler)
     key = _make_account_neutral_replay_session_key("alias-commit-cancel")
@@ -26033,6 +26037,16 @@ async def test_recovery_submit_interruption_after_alias_commit_restores_previous
         )
 
     async def rollback_recovery_turn_state_registration(**_kwargs: Any) -> bool:
+        if rollback_error:
+            raise RuntimeError("recovery alias rollback unavailable")
+        if newer_owner:
+            previous_session.durable_owner_epoch = 2
+            previous_session.downstream_turn_state = alias_key[0]
+            previous_session.downstream_turn_state_aliases.add(alias_key[0])
+            previous_session.turn_state_alias_registration_generations[alias_key[0]] = 2
+            service._http_bridge_turn_state_index[alias_key] = previous_session.key
+            alias_owner[alias_key[0]] = "durable-predecessor"
+            return False
         alias_owner["http_turn_commit_cancel"] = "durable-predecessor"
         return True
 
@@ -26058,6 +26072,12 @@ async def test_recovery_submit_interruption_after_alias_commit_restores_previous
         transport="http",
         skip_request_log=True,
     )
+    sibling = replace(
+        request_state, request_id="already-sent", response_id="resp-already-sent", awaiting_response_created=False
+    )
+    if rollback_error or newer_owner:
+        session.pending_requests.append(sibling)
+        session.queued_request_count = 1
     active_backoff = False
     set_generation_backoff = interruption == "post-claim-backoff"
     if set_generation_backoff:
@@ -26085,7 +26105,7 @@ async def test_recovery_submit_interruption_after_alias_commit_restores_previous
             session,
             request_state=request_state,
             text_data=request_state.request_text or "{}",
-            queue_limit=1,
+            queue_limit=2,
             recovery_turn_state="http_turn_commit_cancel",
         )
     )
@@ -26096,15 +26116,40 @@ async def test_recovery_submit_interruption_after_alias_commit_restores_previous
             release_registration.set()
             with pytest.raises(proxy_service.ProxyResponseError) as exc_info:
                 await asyncio.wait_for(submit, timeout=1.0)
-            assert exc_info.value.payload["error"]["resets_at"] == 47
-            assert service._http_bridge_turn_state_index[alias_key] == previous_session.key
-            assert previous_session.downstream_turn_state == "http_turn_commit_cancel"
-            assert previous_session.turn_state_alias_registration_generations["http_turn_commit_cancel"] == 1
-            assert "http_turn_commit_cancel" not in session.downstream_turn_state_aliases
-            assert (
-                getattr(exc_info.value, http_bridge_helpers_module._HTTP_BRIDGE_DISPATCH_BACKOFF_TERMINAL_ATTR, False)
-                is set_generation_backoff
-            )
+            if rollback_error or newer_owner:
+                assert exc_info.value.payload["error"]["code"] == "bridge_continuity_persistence_failed"
+                assert alias_key[0] not in session.downstream_turn_state_aliases
+                assert session.downstream_turn_state is None
+                if newer_owner:
+                    assert service._http_bridge_turn_state_index[alias_key] == previous_session.key
+                    assert previous_session.turn_state_alias_registration_generations[alias_key[0]] == 2
+                    assert not session.upstream_control.retire_after_drain
+                else:
+                    assert alias_key not in service._http_bridge_turn_state_index
+                    assert key not in service._http_bridge_sessions
+                    assert service._http_bridge_detached_sessions[id(session)] is session
+                    assert session.upstream_control.retire_after_drain
+                    active_backoff = False
+                    with pytest.raises(proxy_service.ProxyResponseError) as followup:
+                        await service._submit_http_bridge_request(
+                            session,
+                            request_state=replace(request_state, request_id="later"),
+                            text_data="{}",
+                            queue_limit=2,
+                        )
+                    assert followup.value.payload["error"]["code"] == "upstream_unavailable"
+            else:
+                assert exc_info.value.payload["error"]["resets_at"] == 47
+                assert service._http_bridge_turn_state_index[alias_key] == previous_session.key
+                assert previous_session.downstream_turn_state == "http_turn_commit_cancel"
+                assert previous_session.turn_state_alias_registration_generations["http_turn_commit_cancel"] == 1
+                assert "http_turn_commit_cancel" not in session.downstream_turn_state_aliases
+                assert (
+                    getattr(
+                        exc_info.value, http_bridge_helpers_module._HTTP_BRIDGE_DISPATCH_BACKOFF_TERMINAL_ATTR, False
+                    )
+                    is set_generation_backoff
+                )
         else:
             submit.cancel()
             await asyncio.sleep(0)
@@ -26118,13 +26163,17 @@ async def test_recovery_submit_interruption_after_alias_commit_restores_previous
             submit.cancel()
         await asyncio.gather(submit, return_exceptions=True)
 
-    assert alias_owner["http_turn_commit_cancel"] == "durable-predecessor"
+    assert alias_owner["http_turn_commit_cancel"] == ("durable-recovery" if rollback_error else "durable-predecessor")
     send_text.assert_not_awaited()
     assert close.await_count == (0 if backoff else 1)
     assert release_live_session.await_count == (0 if backoff else 1)
     assert session.closed is not backoff
-    assert session.queued_request_count == 0
-    assert session.pending_requests == deque()
+    assert session.queued_request_count == int(rollback_error or newer_owner)
+    assert session.pending_requests == (deque([sibling]) if rollback_error or newer_owner else deque())
+    if rollback_error:
+        assert await service._detach_http_bridge_request(session, request_state=sibling)
+        close.assert_awaited_once()
+        release_live_session.assert_awaited_once()
     assert request_state.response_create_attempt_count == 0
     assert request_state.account_response_create_lease is None
     assert not session.response_create_gate.locked()
