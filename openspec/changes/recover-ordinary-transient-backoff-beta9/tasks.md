@@ -70,7 +70,10 @@
 
 - [x] 7.1 Preserve the retry deadline through terminal SSE and add the native
       regression from the ordinary branch.
-- [ ] 7.2 Reuse the selector's deadline at the final WebSocket and HTTP bridge
+- [x] 7.2 Reuse the selector's deadline at the final WebSocket and HTTP bridge
       dispatch check, with budgeted waiting and per-turn settlement.
-- [ ] 7.3 Verify the final admission boundary, warm recovery, cancellation,
+- [x] 7.3 Verify the final admission boundary, warm recovery, cancellation,
       reconnect and replay on isolated cold and warm route runs.
+- [ ] 7.4 Fence rehydration of an unresolved provisional alias after restart
+      or replica handoff, and verify that admitted siblings retain continuity.
+- [ ] 7.5 Resolve the cold cap observation timeouts and complete backend CI.

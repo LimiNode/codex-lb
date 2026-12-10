@@ -1,0 +1,8 @@
+................                                                         [100%]
+=============================== warnings summary ===============================
+tests/integration/test_overload_warm_paths.py::test_warm_transport_respects_owner_backoff[waits-websocket]
+  /opt/test-venv/lib/python3.14/site-packages/starlette/testclient.py:53: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = Callable[[], AbstractContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+16 passed, 1 warning in 151.42s (0:02:31)

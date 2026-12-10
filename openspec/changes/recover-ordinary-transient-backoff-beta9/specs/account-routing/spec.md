@@ -95,3 +95,10 @@ the send and preserve the owner and `resets_at`.
 - **WHEN** a later upstream failure puts the owner in backoff
 - **THEN** the admitted turn continues normal sending and settlement
 - **AND** a subsequent dispatch or replay must pass a new admission check
+
+#### Scenario: Rolling back a provisional bridge alias fails
+
+- **GIVEN** a new turn created a provisional alias and was refused before dispatch
+- **WHEN** the durable alias rollback fails
+- **THEN** the unresolved alias must not authorize new turns, including after replica handoff
+- **AND** admitted siblings keep their existing settlement and can publish terminal continuity

@@ -1,5 +1,8 @@
 # R6 warm owner routing audit
 
+This is the historical reproduction on `ln.4`. See the
+[R7 qualification](warm-dispatch-qualification.md) for corrective tests.
+
 Variant C stays **HOLD**. The Linux run on `liminode/codex-lb:1.25.0-beta.9-ln.4`
 passed all 18 cold-route cases and reproduced two warm-route failures. The
 test layer adds pytest dependencies to the 16 original runtime layers. It

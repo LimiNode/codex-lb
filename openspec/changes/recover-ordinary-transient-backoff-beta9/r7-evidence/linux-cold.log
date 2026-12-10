@@ -1,0 +1,64 @@
+...............FFF                                                       [100%]
+=================================== FAILURES ===================================
+_____________ test_stream_cap_holds_under_competing_connections[1] _____________
+/usr/local/lib/python3.14/asyncio/tasks.py:495: in wait_for
+    return await fut
+           ^^^^^^^^^
+/usr/local/lib/python3.14/asyncio/locks.py:213: in wait
+    await fut
+E   asyncio.exceptions.CancelledError
+
+The above exception was the direct cause of the following exception:
+tests/integration/test_overload_recovery_policy.py:580: in test_stream_cap_holds_under_competing_connections
+    await asyncio.wait_for(all_contenders_denied.wait(), timeout=12)
+/usr/local/lib/python3.14/asyncio/tasks.py:494: in wait_for
+    async with timeouts.timeout(timeout):
+               ^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/asyncio/timeouts.py:115: in __aexit__
+    raise TimeoutError from exc_val
+E   TimeoutError
+_____________ test_stream_cap_holds_under_competing_connections[2] _____________
+/usr/local/lib/python3.14/asyncio/tasks.py:495: in wait_for
+    return await fut
+           ^^^^^^^^^
+/usr/local/lib/python3.14/asyncio/locks.py:213: in wait
+    await fut
+E   asyncio.exceptions.CancelledError
+
+The above exception was the direct cause of the following exception:
+tests/integration/test_overload_recovery_policy.py:580: in test_stream_cap_holds_under_competing_connections
+    await asyncio.wait_for(all_contenders_denied.wait(), timeout=12)
+/usr/local/lib/python3.14/asyncio/tasks.py:494: in wait_for
+    async with timeouts.timeout(timeout):
+               ^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/asyncio/timeouts.py:115: in __aexit__
+    raise TimeoutError from exc_val
+E   TimeoutError
+_____________ test_stream_cap_holds_under_competing_connections[4] _____________
+/usr/local/lib/python3.14/asyncio/tasks.py:495: in wait_for
+    return await fut
+           ^^^^^^^^^
+/usr/local/lib/python3.14/asyncio/locks.py:213: in wait
+    await fut
+E   asyncio.exceptions.CancelledError
+
+The above exception was the direct cause of the following exception:
+tests/integration/test_overload_recovery_policy.py:580: in test_stream_cap_holds_under_competing_connections
+    await asyncio.wait_for(all_contenders_denied.wait(), timeout=12)
+/usr/local/lib/python3.14/asyncio/tasks.py:494: in wait_for
+    async with timeouts.timeout(timeout):
+               ^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/asyncio/timeouts.py:115: in __aexit__
+    raise TimeoutError from exc_val
+E   TimeoutError
+=============================== warnings summary ===============================
+tests/integration/test_overload_recovery_policy.py::test_backoff_longer_than_budget_returns_typed_deadline[http]
+  /opt/test-venv/lib/python3.14/site-packages/starlette/testclient.py:53: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = Callable[[], AbstractContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/integration/test_overload_recovery_policy.py::test_stream_cap_holds_under_competing_connections[1]
+FAILED tests/integration/test_overload_recovery_policy.py::test_stream_cap_holds_under_competing_connections[2]
+FAILED tests/integration/test_overload_recovery_policy.py::test_stream_cap_holds_under_competing_connections[4]
+3 failed, 15 passed, 1 warning in 168.14s (0:02:48)
