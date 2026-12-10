@@ -38,6 +38,15 @@ docker run --rm --pull never --network none \
   tests/integration/test_overload_warm_paths.py
 ```
 
+## Dispatch path inventory
+
+| Path | Ownership and availability | Admission and dispatch |
+| --- | --- | --- |
+| Fresh WebSocket and reconnect | `_select_websocket_connect_account` selects inside the request's account scope. A proven previous-response or file owner can narrow that scope. | The selector carries the retry deadline through the request budget and acquires the normal stream lease. Turns then use the WebSocket send branch. [Connect selection](../../../app/modules/proxy/_service/websocket/mixin.py#L3911) |
+| WebSocket reuse, continuation and replay | The existing upstream supplies the account. The loop checks explicit owner mismatches and re-enters selection on the `require_unambiguous_account` path. A matching owner can keep the socket. | Response-create admission and dispatch-owner binding precede `upstream.send_text`. Reader-driven recovery returning a turn to this loop uses the same send branch after applying its existing replay fences. [Reuse](../../../app/modules/proxy/_service/websocket/mixin.py#L2366) · [Send](../../../app/modules/proxy/_service/websocket/mixin.py#L2776) |
+| Warm HTTP bridge | Durable owner and local session matching select the session. The persisted account check covers administrative status and credential expiry. Continuations also pass the bridge operation and anchor checks. | Submission can retain or reacquire the stream lease. In either case it takes response-create admission and reaches `_send_http_bridge_request_text_with_archive_id`. [Status check](../../../app/modules/proxy/_service/http_bridge/helpers.py#L2188) · [Submission](../../../app/modules/proxy/_service/http_bridge/request_submit.py#L2202) |
+| Bridge reconnect and replay | Reconnect re-enters selection, with same-owner constraints when required. Retry paths preserve their existing safety rules for owner binding, durable generation and visible events. | Fresh-upstream replay, precreated retry, credential retry, security-work retry and synthetic prewarm all reach the common dispatch helper. [Reconnect](../../../app/modules/proxy/_service/http_bridge/mixin.py#L1974) · [Send helper](../../../app/modules/proxy/_service/http_bridge/request_submit.py#L419) · [Replay](../../../app/modules/proxy/_service/http_bridge/request_submit.py#L3622) |
+
 ## Disposition
 
 Fresh WebSocket and bridge reconnects re-enter account selection with
