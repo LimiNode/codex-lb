@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any
 
 from app.core.clients.proxy import ProxyResponseError
@@ -17,6 +18,7 @@ from app.modules.proxy._service.http_bridge.helpers import (
     http_bridge_activity_snapshot_nowait,
 )
 from app.modules.proxy._service.http_bridge.protocol import _HTTPBridgeServiceProtocol
+from app.modules.proxy._service.observability import _hash_identifier
 from app.modules.proxy._service.support import (
     _http_bridge_session_supports_service_tier,
     _HTTPBridgeSession,
@@ -24,9 +26,32 @@ from app.modules.proxy._service.support import (
 )
 from app.modules.proxy.affinity import _extract_model_class
 
+logger = logging.getLogger("app.modules.proxy.service")
+_HTTP_BRIDGE_BACKGROUND_CLEANUP_WARN_THRESHOLD = 100
+
 
 class _HTTPBridgeActivityMixin:
     _http_bridge_pending_state_is_stale = staticmethod(_http_bridge_pending_state_is_stale)
+
+    def _schedule_http_bridge_session_closes(
+        self: _HTTPBridgeServiceProtocol,
+        sessions: list[_HTTPBridgeSession],
+        *,
+        reason: str,
+    ) -> None:
+        for session in sessions:
+            if len(self._background_cleanup_tasks) >= _HTTP_BRIDGE_BACKGROUND_CLEANUP_WARN_THRESHOLD:
+                logger.warning(
+                    "http_bridge_background_cleanup_backlog action=session_close count=%d threshold=%d reason=%s",
+                    len(self._background_cleanup_tasks),
+                    _HTTP_BRIDGE_BACKGROUND_CLEANUP_WARN_THRESHOLD,
+                    reason,
+                )
+            self._schedule_cancel_safe_cleanup(
+                self._close_http_bridge_session_bounded(session, reason=reason),
+                action="http_bridge_session_close",
+                request_id=_hash_identifier(session.key.affinity_key),
+            )
 
     def _recover_http_bridge_incompatible_admission_handoff(
         self: Any,

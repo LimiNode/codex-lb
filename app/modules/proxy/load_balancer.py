@@ -33,9 +33,7 @@ from app.core.balancer import (
     handle_rate_limit,
     plausible_rate_limit_reset_at,
 )
-from app.core.balancer import (
-    select_account as select_account,
-)
+from app.core.balancer import select_account as select_account
 from app.core.balancer.logic import transient_backoff_deadline, transient_backoff_failure
 from app.core.balancer.types import UpstreamError
 from app.core.clock import REAL_CLOCK, Clock
