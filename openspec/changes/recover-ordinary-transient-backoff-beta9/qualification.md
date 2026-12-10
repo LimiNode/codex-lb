@@ -39,8 +39,8 @@ The paused account stays paused. Each downstream WebSocket is fresh.
 
 | Candidate | Native route result |
 | --- | --- |
-| beta.9 | 4 expected failures. POST and WebSocket exposed `no_accounts` and logged degraded mode. [Pytest output](evidence/native-A.log) |
-| ln.4 ordinary | 2 expected failures in POST and 2 WebSocket passes. The SSE terminal retained `transient_backoff` and dropped `resets_at`. [Pytest output](evidence/native-ln4.log) |
+| beta.9 | 4 expected failures. POST and WebSocket exposed `no_accounts` and logged degraded mode. [Pytest output](evidence/native-A.log.gz) |
+| ln.4 ordinary | 2 expected failures in POST and 2 WebSocket passes. The SSE terminal retained `transient_backoff` and dropped `resets_at`. [Pytest output](evidence/native-ln4.log.gz) |
 | ln.5 ordinary | 4 passes. Both transports preserved the deadline, avoided degradation and recovered after the hold. [Pytest output](evidence/native-ln5.log) |
 
 The sole runtime diff from ln.4 ordinary passes the parsed retry deadline
@@ -73,6 +73,13 @@ complete 32-contender check did not pass in R6. R5 recorded a pass on ln.4.
 [ln.5 caps at two CPUs](evidence/caps-ln5-two-cpu.log.gz)
 [ln.5 caps at four CPUs](evidence/caps-ln5-four-cpu.log.gz)
 [R5 ln.4 route run](https://github.com/LimiNode/codex-lb/blob/373bd62cb324d118bd9ff191ed73eeb52d6ad554/docs/liminode/r5-qualification/linux-routes-B.log)
+
+A diagnostic run added counters only at the fixture timeout. Both beta.9
+and ln.5 had exactly 1, 2 and 4 upstream turns and the same number of live
+leases at their respective limits. No competing request completed or
+returned a final selection denial to the fixture within 12 seconds. The
+cap refusal logs were emitted by attempts inside sticky selection.
+[Diagnostic output](evidence/cap-timeout-counters.log)
 
 ## Reproduction
 
@@ -157,11 +164,11 @@ existing requirement-length warnings in 58 spec files.
 
 ## CI status
 
-The repository Actions API returned `enabled: true`. Main commit
-`94718ed1ef6062f211c935f1e3b488aba43e618d` contains
-`.github/workflows/ci.yml`. The Actions API listed zero workflows and zero
-runs, and lookup of `ci.yml` returned HTTP 404. Hosted CI qualification is
-pending workflow registration.
+The repository Actions API returned `enabled: true`. The contents API
+reported that `.github/workflows/ci.yml` exists on `main` with blob SHA
+`94718ed1ef6062f211c935f1e3b488aba43e618d`. The Actions API listed zero
+workflows and zero runs, and lookup of `ci.yml` returned HTTP 404. Hosted
+CI qualification is pending workflow registration.
 
 A broader Linux run of units and simulations used the clean ln.4 source
 tree `2c9f9b3a`, a writable tar export, three xdist workers and no external
