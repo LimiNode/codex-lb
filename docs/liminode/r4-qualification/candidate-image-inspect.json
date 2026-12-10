@@ -1,0 +1,13 @@
+﻿{
+    "name":  "candidate",
+    "image":  "liminode/codex-lb:1.25.0-beta.9-ln.3",
+    "Id":  "sha256:949a28c9278a05c33bc884cf87fd5063d072dcecd40989066b7d11ead3857f56",
+    "RepoTags":  "liminode/codex-lb:1.25.0-beta.9-ln.3",
+    "RepoDigests":  "liminode/codex-lb@sha256:949a28c9278a05c33bc884cf87fd5063d072dcecd40989066b7d11ead3857f56",
+    "Created":  "2026-12-08T19:27:19.781736099Z",
+    "Labels":  {
+                   "org.opencontainers.image.revision":  "e9154248",
+                   "org.opencontainers.image.source":  "https://github.com/LimiNode/codex-lb/tree/e9154248",
+                   "org.opencontainers.image.version":  "1.25.0-beta.9-ln.3"
+               }
+}

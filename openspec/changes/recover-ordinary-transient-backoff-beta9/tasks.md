@@ -29,3 +29,14 @@
 - [x] 3.6 Verify image-level rollback against the locally cached published
       beta.9 image with an isolated account/sticky-session state. No production
       container or volume was touched.
+
+## R4 experimental qualification
+
+- [x] 4.1 Keep the arithmetic output explicitly labelled as an analytical
+      reference model.
+- [x] 4.2 Run the production LoadBalancer from the beta.9 and candidate images
+      against the same local mock upstream at 1/4/8/16/32 clients.
+- [x] 4.3 Preserve raw baseline/candidate results and image inspect output.
+- [ ] 4.4 Run full proxy-route retry-budget qualification and hosted Linux CI.
+- [ ] 4.5 Decide whether hard-owner deadline extension needs a bounded retry
+      coordination change after a full route-level experiment.

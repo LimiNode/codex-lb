@@ -36,6 +36,7 @@ def main() -> None:
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     result = {
+        "kind": "analytical_reference_model",
         "scenario": "one_active_one_paused_ordinary_pool",
         "upstream": "mock recovers at 30 seconds",
         "profiles": [_run_profile(clients) for clients in (1, 4, 8, 16, 32)],

@@ -1,4 +1,5 @@
 {
+  "kind": "analytical_reference_model",
   "scenario": "one_active_one_paused_ordinary_pool",
   "upstream": "mock recovers at 30 seconds",
   "profiles": [

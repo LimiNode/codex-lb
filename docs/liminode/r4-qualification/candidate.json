@@ -1,0 +1,346 @@
+{
+  "variant": "candidate",
+  "scenario": "executable_load_balancer_with_local_mock_upstream",
+  "upstream": "aiohttp HTTP 503/200, SSE, WebSocket, and cancellation endpoints",
+  "profiles": [
+    {
+      "clients": 1,
+      "deadline": 1120.0,
+      "selection_attempts": 2,
+      "transient_backoff_errors": 1,
+      "generic_no_account_errors": 0,
+      "upstream_attempts": 1,
+      "successful_requests": 1,
+      "failed_requests": 0,
+      "recovery_latency_p50_seconds": 120.0,
+      "recovery_latency_p95_seconds": 120.0,
+      "recovery_latency_p99_seconds": 120.0,
+      "wall_elapsed_seconds": 0.009094,
+      "upstream_attempts_per_virtual_second": 0.008333,
+      "retry_budget_supported": false,
+      "retry_budget_exhausted": null,
+      "peak_concurrent_leases": 0,
+      "early_deadline_unavailable": true,
+      "at_deadline_available": true,
+      "paused_status_preserved": true,
+      "degraded_transitions": 0
+    },
+    {
+      "clients": 4,
+      "deadline": 1120.0,
+      "selection_attempts": 8,
+      "transient_backoff_errors": 4,
+      "generic_no_account_errors": 0,
+      "upstream_attempts": 4,
+      "successful_requests": 4,
+      "failed_requests": 0,
+      "recovery_latency_p50_seconds": 120.0,
+      "recovery_latency_p95_seconds": 120.0,
+      "recovery_latency_p99_seconds": 120.0,
+      "wall_elapsed_seconds": 0.01523,
+      "upstream_attempts_per_virtual_second": 0.033333,
+      "retry_budget_supported": false,
+      "retry_budget_exhausted": null,
+      "peak_concurrent_leases": 0,
+      "early_deadline_unavailable": true,
+      "at_deadline_available": true,
+      "paused_status_preserved": true,
+      "degraded_transitions": 0
+    },
+    {
+      "clients": 8,
+      "deadline": 1120.0,
+      "selection_attempts": 16,
+      "transient_backoff_errors": 8,
+      "generic_no_account_errors": 0,
+      "upstream_attempts": 8,
+      "successful_requests": 8,
+      "failed_requests": 0,
+      "recovery_latency_p50_seconds": 120.0,
+      "recovery_latency_p95_seconds": 120.0,
+      "recovery_latency_p99_seconds": 120.0,
+      "wall_elapsed_seconds": 0.025929,
+      "upstream_attempts_per_virtual_second": 0.066667,
+      "retry_budget_supported": false,
+      "retry_budget_exhausted": null,
+      "peak_concurrent_leases": 0,
+      "early_deadline_unavailable": true,
+      "at_deadline_available": true,
+      "paused_status_preserved": true,
+      "degraded_transitions": 0
+    },
+    {
+      "clients": 16,
+      "deadline": 1120.0,
+      "selection_attempts": 32,
+      "transient_backoff_errors": 16,
+      "generic_no_account_errors": 0,
+      "upstream_attempts": 16,
+      "successful_requests": 16,
+      "failed_requests": 0,
+      "recovery_latency_p50_seconds": 120.0,
+      "recovery_latency_p95_seconds": 120.0,
+      "recovery_latency_p99_seconds": 120.0,
+      "wall_elapsed_seconds": 0.044261,
+      "upstream_attempts_per_virtual_second": 0.133333,
+      "retry_budget_supported": false,
+      "retry_budget_exhausted": null,
+      "peak_concurrent_leases": 0,
+      "early_deadline_unavailable": true,
+      "at_deadline_available": true,
+      "paused_status_preserved": true,
+      "degraded_transitions": 0
+    },
+    {
+      "clients": 32,
+      "deadline": 1120.0,
+      "selection_attempts": 64,
+      "transient_backoff_errors": 32,
+      "generic_no_account_errors": 0,
+      "upstream_attempts": 32,
+      "successful_requests": 32,
+      "failed_requests": 0,
+      "recovery_latency_p50_seconds": 120.0,
+      "recovery_latency_p95_seconds": 120.0,
+      "recovery_latency_p99_seconds": 120.0,
+      "wall_elapsed_seconds": 0.078451,
+      "upstream_attempts_per_virtual_second": 0.266667,
+      "retry_budget_supported": false,
+      "retry_budget_exhausted": null,
+      "peak_concurrent_leases": 0,
+      "early_deadline_unavailable": true,
+      "at_deadline_available": true,
+      "paused_status_preserved": true,
+      "degraded_transitions": 0
+    }
+  ],
+  "hard_owner": {
+    "hard_owner_attempts": 32,
+    "hard_owner_failed_requests": 0,
+    "hard_owner_attempts_per_virtual_second": 4.0,
+    "hard_owner_peak_concurrent_leases": 4,
+    "deadline_initial": 1120.0,
+    "deadline_final": 1307.0,
+    "deadline_extensions": 8,
+    "deadline_extension_seconds": 187.0,
+    "ordinary_recovery_at_final_deadline": true,
+    "retry_budget_supported": false,
+    "retry_budget_exhausted": null,
+    "upstream_attempts": 32,
+    "degraded_transitions": 0
+  },
+  "transport": {
+    "transport_statuses": {
+      "sse": 200,
+      "websocket": 200
+    },
+    "leases_after_cancellation": 0,
+    "cancellation_released_lease": true
+  },
+  "mock_upstream_events": [
+    {
+      "kind": "http",
+      "virtual_time": 1000.0,
+      "wall_time": 4524234.038541302,
+      "overloaded": true
+    },
+    {
+      "kind": "http",
+      "virtual_time": 1000.0,
+      "wall_time": 4524234.03887604,
+      "overloaded": true
+    },
+    {
+      "kind": "http",
+      "virtual_time": 1000.0,
+      "wall_time": 4524234.039153319,
+      "overloaded": true
+    },
+    {
+      "kind": "http",
+      "virtual_time": 1000.0,
+      "wall_time": 4524234.039597752,
+      "overloaded": true
+    },
+    {
+      "kind": "http",
+      "virtual_time": 1001.0,
+      "wall_time": 4524234.04373407,
+      "overloaded": true
+    },
+    {
+      "kind": "http",
+      "virtual_time": 1001.0,
+      "wall_time": 4524234.044638733,
+      "overloaded": true
+    },
+    {
+      "kind": "http",
+      "virtual_time": 1001.0,
+      "wall_time": 4524234.04490957,
+      "overloaded": true
+    },
+    {
+      "kind": "http",
+      "virtual_time": 1001.0,
+      "wall_time": 4524234.045449076,
+      "overloaded": true
+    },
+    {
+      "kind": "http",
+      "virtual_time": 1002.0,
+      "wall_time": 4524234.049949118,
+      "overloaded": true
+    },
+    {
+      "kind": "http",
+      "virtual_time": 1002.0,
+      "wall_time": 4524234.050713385,
+      "overloaded": true
+    },
+    {
+      "kind": "http",
+      "virtual_time": 1002.0,
+      "wall_time": 4524234.050976516,
+      "overloaded": true
+    },
+    {
+      "kind": "http",
+      "virtual_time": 1002.0,
+      "wall_time": 4524234.051517798,
+      "overloaded": true
+    },
+    {
+      "kind": "http",
+      "virtual_time": 1003.0,
+      "wall_time": 4524234.055758227,
+      "overloaded": true
+    },
+    {
+      "kind": "http",
+      "virtual_time": 1003.0,
+      "wall_time": 4524234.056481467,
+      "overloaded": true
+    },
+    {
+      "kind": "http",
+      "virtual_time": 1003.0,
+      "wall_time": 4524234.056730453,
+      "overloaded": true
+    },
+    {
+      "kind": "http",
+      "virtual_time": 1003.0,
+      "wall_time": 4524234.057214657,
+      "overloaded": true
+    },
+    {
+      "kind": "http",
+      "virtual_time": 1004.0,
+      "wall_time": 4524234.061485561,
+      "overloaded": true
+    },
+    {
+      "kind": "http",
+      "virtual_time": 1004.0,
+      "wall_time": 4524234.062185973,
+      "overloaded": true
+    },
+    {
+      "kind": "http",
+      "virtual_time": 1004.0,
+      "wall_time": 4524234.062408771,
+      "overloaded": true
+    },
+    {
+      "kind": "http",
+      "virtual_time": 1004.0,
+      "wall_time": 4524234.062820094,
+      "overloaded": true
+    },
+    {
+      "kind": "http",
+      "virtual_time": 1005.0,
+      "wall_time": 4524234.066967142,
+      "overloaded": true
+    },
+    {
+      "kind": "http",
+      "virtual_time": 1005.0,
+      "wall_time": 4524234.067842391,
+      "overloaded": true
+    },
+    {
+      "kind": "http",
+      "virtual_time": 1005.0,
+      "wall_time": 4524234.068115658,
+      "overloaded": true
+    },
+    {
+      "kind": "http",
+      "virtual_time": 1005.0,
+      "wall_time": 4524234.068551847,
+      "overloaded": true
+    },
+    {
+      "kind": "http",
+      "virtual_time": 1006.0,
+      "wall_time": 4524234.072222106,
+      "overloaded": true
+    },
+    {
+      "kind": "http",
+      "virtual_time": 1006.0,
+      "wall_time": 4524234.072932316,
+      "overloaded": true
+    },
+    {
+      "kind": "http",
+      "virtual_time": 1006.0,
+      "wall_time": 4524234.073138149,
+      "overloaded": true
+    },
+    {
+      "kind": "http",
+      "virtual_time": 1006.0,
+      "wall_time": 4524234.073541073,
+      "overloaded": true
+    },
+    {
+      "kind": "http",
+      "virtual_time": 1007.0,
+      "wall_time": 4524234.077904661,
+      "overloaded": true
+    },
+    {
+      "kind": "http",
+      "virtual_time": 1007.0,
+      "wall_time": 4524234.078696925,
+      "overloaded": true
+    },
+    {
+      "kind": "http",
+      "virtual_time": 1007.0,
+      "wall_time": 4524234.078950775,
+      "overloaded": true
+    },
+    {
+      "kind": "http",
+      "virtual_time": 1007.0,
+      "wall_time": 4524234.079463481,
+      "overloaded": true
+    },
+    {
+      "kind": "sse",
+      "virtual_time": 1120.0,
+      "wall_time": 4524234.084947113,
+      "overloaded": false
+    },
+    {
+      "kind": "websocket",
+      "virtual_time": 1120.0,
+      "wall_time": 4524234.086409951,
+      "overloaded": false
+    }
+  ]
+}

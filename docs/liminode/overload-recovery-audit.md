@@ -89,3 +89,30 @@ compatibility check, not a production rollback.
 GitHub Actions reports zero registered workflows for the fork, so no hosted
 workflow run can be started from this repository. This is recorded as an
 external qualification blocker rather than represented as a passing CI result.
+
+## R4 experimental qualification
+
+The arithmetic profile is retained as an `analytical_reference_model`. R4 also
+adds an executable comparison that runs the production `LoadBalancer` from the
+official beta.9 and candidate images against the same local aiohttp mock
+upstream. The raw baseline and candidate JSON, commands, image inspect output,
+and measured tables are in
+[overload-recovery-experimental.md](overload-recovery-experimental.md).
+
+The experiment reproduces the beta.9 ordinary defect. Across 1/4/8/16/32
+clients, baseline selection attempts are 121/484/968/1936/3872 with generic
+errors and degraded transitions. Candidate attempts are 2/8/16/32/64 with
+typed transient-backoff errors and no degraded transitions. Both recover at the
+120-second virtual deadline and send one successful local HTTP request per
+client.
+
+The hard-owner scenario observes 32 candidate owner requests over eight virtual
+seconds, a peak of four concurrent leases, and a deadline extension from 120 to
+307 seconds after repeated 503 responses. Ordinary recovery succeeds at the
+final deadline. This bounded extension is evidence for an outstanding retry
+coordination risk, not a basis for silently changing ownership policy.
+
+The harness exercises the production LoadBalancer and local transport sockets.
+It does not start the full FastAPI proxy route, authentication stack, or a
+transport retry budget. Hosted Linux CI and full proxy-route qualification
+remain pending, so the status stays `HOLD — ADDITIONAL EVIDENCE REQUIRED`.
