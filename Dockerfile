@@ -43,6 +43,14 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 FROM python:3.14-slim AS runtime
 
+ARG VCS_REF=unknown
+ARG OCI_VERSION=unknown
+ARG OCI_SOURCE=https://github.com/LimiNode/codex-lb
+
+LABEL org.opencontainers.image.revision=$VCS_REF \
+      org.opencontainers.image.version=$OCI_VERSION \
+      org.opencontainers.image.source=$OCI_SOURCE
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/opt/venv/bin:$PATH"

@@ -1,0 +1,13 @@
+..................{"deadline_extension_seconds": 30.319043, "dispatch_seconds_before_original_deadline": 29.683797, "independent_upstream_failures": 3, "premature_dispatches": 1, "recovery_deadline_shortened_in_fixture": true, "same_owner_recovered": true, "transport": "websocket", "warm_upstream_overload_errors": 1}
+x{"deadline_extension_seconds": 31.029624, "dispatch_seconds_before_original_deadline": 29.283893, "independent_upstream_failures": 3, "premature_dispatches": 1, "recovery_deadline_shortened_in_fixture": true, "same_owner_recovered": true, "transport": "http_bridge", "warm_upstream_overload_errors": 1}
+x
+=============================== warnings summary ===============================
+tests/integration/test_overload_recovery_policy.py::test_backoff_longer_than_budget_returns_typed_deadline[http]
+  /opt/test-venv/lib/python3.14/site-packages/starlette/testclient.py:53: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = Callable[[], AbstractContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+XFAIL tests/integration/test_overload_warm_paths.py::test_warm_transport_respects_owner_backoff[websocket] - The warm connection dispatched a new turn during the owner's active backoff
+XFAIL tests/integration/test_overload_warm_paths.py::test_warm_transport_respects_owner_backoff[http_bridge] - The warm connection dispatched a new turn during the owner's active backoff
+18 passed, 2 xfailed, 1 warning in 187.70s (0:03:07)

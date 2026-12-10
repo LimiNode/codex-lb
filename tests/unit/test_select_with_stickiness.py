@@ -1314,3 +1314,76 @@ def test_refresh_write_skippable_guards_seed_and_delete_and_deadline():
     # Mutations without an observed deadline always write through.
     plain = _StickyMutation(account_id="a")
     assert _sticky_refresh_write_skippable(plain, initialize_seed_key=None) is False
+
+
+@pytest.mark.asyncio
+async def test_scoped_pinned_owner_surfaces_deadline_and_retains_mapping(monkeypatch):
+    clock = VirtualClock()
+    monkeypatch.setattr(time, "time", clock.time)
+    now = clock.time()
+    owner = AccountState(
+        "owner",
+        AccountStatus.ACTIVE,
+        used_percent=5.0,
+        error_count=5,
+        last_error_at=now - 60,
+    )
+    repo = _make_sticky_repo("owner")
+
+    blocked = await _invoke_stickiness([owner], "k", repo, sticky_existing_account_id="owner", clock=clock)
+
+    assert blocked.account is None
+    assert blocked.error_code == "transient_backoff"
+    assert blocked.resets_at == now + 60
+    repo.upsert.assert_not_awaited()
+    repo.delete.assert_not_awaited()
+
+    clock.advance(60)
+    recovered = await _invoke_stickiness([owner], "k", repo, sticky_existing_account_id="owner", clock=clock)
+
+    assert recovered.account is not None
+    assert recovered.account.account_id == "owner"
+
+
+@pytest.mark.asyncio
+async def test_sticky_pool_keeps_healthy_sibling_preference():
+    now = time.time()
+    backed_off = AccountState(
+        "backed_off",
+        AccountStatus.ACTIVE,
+        used_percent=5.0,
+        error_count=5,
+        last_error_at=now - 60,
+    )
+    healthy = AccountState("healthy", AccountStatus.ACTIVE, used_percent=50.0)
+
+    outcome = await _invoke_stickiness(
+        [backed_off, healthy],
+        "k",
+        _make_sticky_repo(None),
+    )
+
+    assert outcome.account is not None
+    assert outcome.account.account_id == "healthy"
+
+
+@pytest.mark.asyncio
+async def test_stickiness_does_not_admit_a_persistently_blocked_owner():
+    now = time.time()
+    owner = AccountState(
+        "owner",
+        AccountStatus.PAUSED,
+        used_percent=5.0,
+        error_count=5,
+        last_error_at=now - 60,
+    )
+
+    outcome = await _invoke_stickiness(
+        [owner],
+        "k",
+        _make_sticky_repo("owner"),
+        sticky_existing_account_id="owner",
+    )
+
+    assert outcome.account is None
+    assert outcome.error_code != "transient_backoff"

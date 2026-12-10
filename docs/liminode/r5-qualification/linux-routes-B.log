@@ -1,0 +1,37 @@
+..............                                                           [100%]
+=============================== warnings summary ===============================
+tests/integration/test_overload_recovery_policy.py::test_backoff_longer_than_budget_returns_typed_deadline[http]
+  /opt/test-venv/lib/python3.14/site-packages/starlette/testclient.py:53: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = Callable[[], AbstractContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+==================================== PASSES ====================================
+_________ test_backoff_longer_than_budget_returns_typed_deadline[http] _________
+_________ test_backoff_longer_than_budget_returns_typed_deadline[sse] __________
+______ test_backoff_longer_than_budget_returns_typed_deadline[websocket] _______
+____________ test_pending_turn_waits_for_backoff_and_recovers[http] ____________
+____________ test_pending_turn_waits_for_backoff_and_recovers[sse] _____________
+_________ test_pending_turn_waits_for_backoff_and_recovers[websocket] __________
+_________ test_existing_prompt_cache_affinity_recovers_after_deadline __________
+___________ test_single_account_strategy_waits_for_ordinary_backoff ____________
+_________________ test_live_overload_errors_create_the_backoff _________________
+________________ test_retry_after_is_obeyed_for_a_continuation _________________
+_____________ test_stream_cap_holds_under_competing_connections[1] _____________
+_____________ test_stream_cap_holds_under_competing_connections[2] _____________
+_____________ test_stream_cap_holds_under_competing_connections[4] _____________
+=========================== short test summary info ============================
+PASSED tests/integration/test_overload_recovery_policy.py::test_backoff_longer_than_budget_returns_typed_deadline[http]
+PASSED tests/integration/test_overload_recovery_policy.py::test_backoff_longer_than_budget_returns_typed_deadline[sse]
+PASSED tests/integration/test_overload_recovery_policy.py::test_backoff_longer_than_budget_returns_typed_deadline[websocket]
+PASSED tests/integration/test_overload_recovery_policy.py::test_pending_turn_waits_for_backoff_and_recovers[http]
+PASSED tests/integration/test_overload_recovery_policy.py::test_pending_turn_waits_for_backoff_and_recovers[sse]
+PASSED tests/integration/test_overload_recovery_policy.py::test_pending_turn_waits_for_backoff_and_recovers[websocket]
+PASSED tests/integration/test_overload_recovery_policy.py::test_existing_prompt_cache_affinity_recovers_after_deadline
+PASSED tests/integration/test_overload_recovery_policy.py::test_single_account_strategy_waits_for_ordinary_backoff
+PASSED tests/integration/test_overload_recovery_policy.py::test_live_overload_errors_create_the_backoff
+PASSED tests/integration/test_overload_recovery_policy.py::test_retry_after_is_obeyed_for_a_continuation
+PASSED tests/integration/test_overload_recovery_policy.py::test_downstream_cancel_releases_lease_after_upstream_arrival
+PASSED tests/integration/test_overload_recovery_policy.py::test_stream_cap_holds_under_competing_connections[1]
+PASSED tests/integration/test_overload_recovery_policy.py::test_stream_cap_holds_under_competing_connections[2]
+PASSED tests/integration/test_overload_recovery_policy.py::test_stream_cap_holds_under_competing_connections[4]
+14 passed, 4 deselected, 1 warning in 108.96s (0:01:48)

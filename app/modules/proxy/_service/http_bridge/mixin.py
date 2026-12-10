@@ -138,7 +138,10 @@ from app.modules.proxy._service.http_bridge.proxy_failover import _HTTPBridgePre
 from app.modules.proxy._service.http_bridge.quarantine import (
     _http_bridge_session_key_quarantined,
 )
-from app.modules.proxy._service.http_bridge.request_submit import _HTTPBridgeRequestSubmitMixin
+from app.modules.proxy._service.http_bridge.request_submit import (
+    _HTTPBridgeRequestSubmitMixin,
+    _require_http_bridge_recovery_alias_available,
+)
 from app.modules.proxy._service.http_bridge.service_stubs import (
     _call_with_supported_optional_kwargs,
     _estimated_lease_tokens_from_request_usage_budget,
@@ -157,7 +160,6 @@ from app.modules.proxy._service.http_bridge.service_stubs import (
 from app.modules.proxy._service.http_bridge.session_registry import _HTTPBridgeSessionRegistryMixin
 from app.modules.proxy._service.http_bridge.streaming import _HTTPBridgeStreamingMixin
 from app.modules.proxy._service.http_bridge.upstream_events import _HTTPBridgeUpstreamEventsMixin
-from app.modules.proxy._service.observability import _hash_identifier
 from app.modules.proxy._service.support import (
     _ACCOUNT_MODEL_UNSUPPORTED_ERROR_CODE,
     _HARD_HTTP_BRIDGE_AFFINITY_KINDS,  # noqa: F401
@@ -227,7 +229,6 @@ logger = logging.getLogger("app.modules.proxy.service")
 T = TypeVar("T")
 _REQUEST_TRANSPORT_HTTP = "http"
 _UPSTREAM_CLOSE_CODES_SKIP_SAME_ACCOUNT_RETRY = frozenset({1011})
-_HTTP_BRIDGE_BACKGROUND_CLEANUP_WARN_THRESHOLD = 100
 
 
 class _HTTPBridgeMixin(
@@ -240,26 +241,6 @@ class _HTTPBridgeMixin(
     _HTTPBridgeUpstreamEventsMixin,
     _HTTPBridgeServiceProtocol,
 ):
-    def _schedule_http_bridge_session_closes(
-        self,
-        sessions: list["_HTTPBridgeSession"],
-        *,
-        reason: str,
-    ) -> None:
-        for session in sessions:
-            if len(self._background_cleanup_tasks) >= _HTTP_BRIDGE_BACKGROUND_CLEANUP_WARN_THRESHOLD:
-                logger.warning(
-                    "http_bridge_background_cleanup_backlog action=session_close count=%d threshold=%d reason=%s",
-                    len(self._background_cleanup_tasks),
-                    _HTTP_BRIDGE_BACKGROUND_CLEANUP_WARN_THRESHOLD,
-                    reason,
-                )
-            self._schedule_cancel_safe_cleanup(
-                self._close_http_bridge_session_bounded(session, reason=reason),
-                action="http_bridge_session_close",
-                request_id=_hash_identifier(session.key.affinity_key),
-            )
-
     async def _drain_http_bridge_background_cleanup_tasks(self, *, reason: str) -> bool:
         tasks = [
             task
@@ -446,6 +427,11 @@ class _HTTPBridgeMixin(
         same_replica_durable_predecessor = bool(
             durable_lookup and durable_lookup.owner_instance_id == settings.http_responses_session_bridge_instance_id
         )
+        durable_canonical_key = (
+            _HTTPBridgeSessionKey(durable_lookup.canonical_kind, durable_lookup.canonical_key, api_key_id)
+            if durable_lookup is not None
+            else None
+        )
         model_transition_rebind = bool(
             durable_lookup is not None and not _http_bridge_models_compatible(durable_lookup.model, request_model)
         )
@@ -553,6 +539,8 @@ class _HTTPBridgeMixin(
                 or not fallback_on_preferred_account_unavailable
             )
             async with self._http_bridge_lock:
+                if durable_canonical_key is not None:
+                    _require_http_bridge_recovery_alias_available(self._http_bridge_sessions.get(durable_canonical_key))
                 if (
                     incoming_turn_state is not None
                     and forwarded_affinity is None
@@ -564,6 +552,7 @@ class _HTTPBridgeMixin(
                     if alias_key is not None:
                         key = alias_key
                         alias_session = self._http_bridge_sessions.get(alias_key)
+                        _require_http_bridge_recovery_alias_available(alias_session)
                         if _http_bridge_alias_target_is_stale(alias_session):
                             if is_http_bridge_account_neutral_replay(
                                 kind=alias_key.affinity_kind,
@@ -619,6 +608,7 @@ class _HTTPBridgeMixin(
                             previous_session = None
                             if previous_key is not None:
                                 previous_session = self._http_bridge_sessions.get(previous_key)
+                            _require_http_bridge_recovery_alias_available(previous_session)
                             if (
                                 previous_session is not None
                                 and (not previous_session.closed or previous_session.handoff_in_progress)
@@ -685,6 +675,7 @@ class _HTTPBridgeMixin(
                         else:
                             key = _HTTPBridgeSessionKey("turn_state_header", incoming_turn_state, api_key_id)
                             missing_turn_state_alias = True
+                _require_http_bridge_recovery_alias_available(self._http_bridge_sessions.get(key))
                 pruned_sessions = self._prune_http_bridge_sessions_locked()
                 if pruned_sessions:
                     if any(session.key == key for session in pruned_sessions):
@@ -1164,6 +1155,7 @@ class _HTTPBridgeMixin(
                         previous_key = self._http_bridge_previous_response_index.get(previous_alias_key)
                         if previous_key is not None:
                             previous_session = self._http_bridge_sessions.get(previous_key)
+                            _require_http_bridge_recovery_alias_available(previous_session)
                             if (
                                 previous_session is not None
                                 and not previous_session.closed
@@ -1356,6 +1348,7 @@ class _HTTPBridgeMixin(
                     request_model=request_model,
                 )
             if session_to_return_after_close is not None:
+                _require_http_bridge_recovery_alias_available(session_to_return_after_close)
                 return session_to_return_after_close
             if owner_forward is not None:
                 return owner_forward
@@ -1418,6 +1411,7 @@ class _HTTPBridgeMixin(
                     raise
                 if session is None:
                     continue
+                _require_http_bridge_recovery_alias_available(session)
                 fork_key = _http_bridge_parallel_fork_key(
                     key=key,
                     session=session,
@@ -1471,6 +1465,7 @@ class _HTTPBridgeMixin(
                     old_account_id = session.account.id
                     retiring_with_visible_requests = _http_bridge_session_retiring_with_visible_requests(session)
                     async with self._http_bridge_lock:
+                        _require_http_bridge_recovery_alias_available(session)
                         detached = self._detach_http_bridge_session_locked(
                             key,
                             expected_session=session,
@@ -1984,6 +1979,7 @@ class _HTTPBridgeMixin(
         selection_affinity: _AffinityPolicy | None = None,
         dashboard_settings: DashboardSettings | None = None,
     ) -> None:
+        _require_http_bridge_recovery_alias_available(session)
         request_state.response_create_sent_at = None
         goal_restart = request_state.affinity_policy.abandon_unavailable_legacy_owner
         if selection_affinity is None and goal_restart:
@@ -2215,7 +2211,7 @@ class _HTTPBridgeMixin(
                 except BaseException:
                     complete_failed_handoff()
                     raise
-                if should_retry_selection:
+                if should_retry_selection and self._remaining_budget_seconds(deadline) > 0:
                     excluded_account_ids.update(request_state.excluded_account_ids)
                     if required_preferred_account_id in excluded_account_ids:
                         complete_failed_handoff()

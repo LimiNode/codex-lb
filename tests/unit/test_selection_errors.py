@@ -52,6 +52,21 @@ def test_pool_usage_exhaustion_preserves_authoritative_reset():
     assert payload["error"]["resets_at"] == 1_700_003_600
 
 
+def test_transient_backoff_preserves_retry_deadline_without_degraded_code():
+    status, payload = selection_failure_response(
+        AccountSelection(
+            account=None,
+            error_message="Transient account backoff is active. Try again in 29s",
+            error_code="transient_backoff",
+            resets_at=1_700_000_030,
+        )
+    )
+
+    assert status == 503
+    assert payload["error"]["code"] == "transient_backoff"
+    assert payload["error"]["resets_at"] == 1_700_000_030
+
+
 @pytest.mark.parametrize("local_code", sorted(LOCAL_OVERLOAD_CODES))
 def test_local_overload_codes_keep_rate_limit_contract(local_code: str):
     # Covers every canonical local capacity code, including codes added later

@@ -975,6 +975,72 @@ def test_select_account_does_not_misclassify_transient_backoff_as_usage_exhausti
     assert result.error_code is None
 
 
+def test_select_account_reports_single_transient_backoff_deadline():
+    now = 1_700_000_000.0
+    state = AccountState(
+        "transient",
+        AccountStatus.ACTIVE,
+        error_count=3,
+        last_error_at=now,
+    )
+
+    result = select_account([state], now=now + 1.0)
+
+    assert result.account is None
+    assert result.error_code == "transient_backoff"
+    assert result.resets_at == int(now + 30.0)
+    assert result.error_message == "Transient account backoff is active. Try again in 29s"
+
+
+def test_select_account_rounds_fractional_backoff_deadline_up():
+    now = 1_700_000_000.0005
+    state = AccountState(
+        "transient",
+        AccountStatus.ACTIVE,
+        error_count=3,
+        last_error_at=now,
+    )
+
+    result = select_account([state], now=1_700_000_001.0)
+
+    assert result.error_code == "transient_backoff"
+    assert result.resets_at == 1_700_000_031
+    assert result.error_message == "Transient account backoff is active. Try again in 30s"
+
+
+def test_select_account_caps_transient_backoff_deadline():
+    now = 1_700_000_000.0
+    state = AccountState(
+        "transient",
+        AccountStatus.ACTIVE,
+        error_count=20,
+        last_error_at=now,
+    )
+
+    result = select_account([state], now=now + 1.0)
+
+    assert result.error_code == "transient_backoff"
+    assert result.resets_at == int(now + 300)
+
+
+def test_select_account_recovers_only_at_the_exact_backoff_deadline():
+    last_error_at = 1_700_000_000.25
+    deadline = last_error_at + 30.0
+
+    before = select_account(
+        [AccountState("before", AccountStatus.ACTIVE, error_count=3, last_error_at=last_error_at)],
+        now=deadline - 0.001,
+    )
+    at_deadline = select_account(
+        [AccountState("at", AccountStatus.ACTIVE, error_count=3, last_error_at=last_error_at)],
+        now=deadline,
+    )
+
+    assert before.error_code == "transient_backoff"
+    assert at_deadline.account is not None
+    assert at_deadline.account.account_id == "at"
+
+
 def test_select_account_does_not_report_ignored_standard_quota_as_pool_exhaustion():
     now = 1_700_000_000.0
     state = AccountState("quota", AccountStatus.QUOTA_EXCEEDED, reset_at=int(now + 3600))
@@ -4386,6 +4452,39 @@ def test_error_backoff_does_not_reset_when_still_active():
     result = select_account([state], now=now)
     assert result.account is None
     assert state.error_count == 5
+
+
+def test_sole_paused_account_does_not_report_transient_backoff():
+    now = 1_700_000_000.0
+    owner = AccountState(
+        "owner",
+        AccountStatus.PAUSED,
+        used_percent=5.0,
+        error_count=5,
+        last_error_at=now - 60,
+    )
+
+    result = select_account([owner], now=now)
+
+    assert result.account is None
+    assert result.error_code != "transient_backoff"
+
+
+def test_healthy_sibling_remains_eligible_when_peer_is_in_backoff():
+    now = 1_700_000_000.0
+    backed_off = AccountState(
+        "backed_off",
+        AccountStatus.ACTIVE,
+        used_percent=5.0,
+        error_count=5,
+        last_error_at=now - 60,
+    )
+    healthy = AccountState("healthy", AccountStatus.ACTIVE, used_percent=50.0)
+
+    result = select_account([backed_off, healthy], now=now)
+
+    assert result.account is not None
+    assert result.account.account_id == "healthy"
 
 
 def test_error_backoff_expired_account_does_not_immediately_relock():

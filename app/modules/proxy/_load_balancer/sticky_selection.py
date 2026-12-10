@@ -22,6 +22,7 @@ from app.core.balancer import (
     TrafficClass,
     select_account,
 )
+from app.core.balancer.logic import TRANSIENT_BACKOFF
 from app.core.clock import Clock
 from app.core.crypto import TokenEncryptor
 from app.core.utils.time import utcnow
@@ -472,6 +473,7 @@ async def run_sticky_selection_path(
         account: None,
         error_message: str | None,
         error_code: str | None = None,
+        resets_at: int | None = None,
     ) -> StickySelectionOutcome[SelectionInputsT]:
         assert account is None
         return StickySelectionOutcome(
@@ -480,6 +482,7 @@ async def run_sticky_selection_path(
             selected_lease=None,
             error_message=error_message,
             error_code=error_code,
+            resets_at=resets_at,
             disposition="direct_error",
         )
 
@@ -874,6 +877,13 @@ async def run_sticky_selection_path(
                 allow_usage_exhaustion_error=allow_usage_exhaustion_error,
                 usage_exhaustion_states=states,
             )
+            if result.error_code == TRANSIENT_BACKOFF:
+                return _direct_error(
+                    account=None,
+                    error_message=result.error_message,
+                    error_code=result.error_code,
+                    resets_at=result.resets_at,
+                )
             if result.account is None:
                 selection_error_code = "hard_affinity_saturated"
                 selection_resets_at = None

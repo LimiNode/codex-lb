@@ -101,6 +101,7 @@ from app.modules.proxy.load_balancer import (
     AccountLease,
     AccountSelection,
     CatalogOmissionQuotaAdmission,
+    LoadBalancer,
     RuntimeState,
     SelectionInputs,
     _filter_accounts_for_model,
@@ -1416,6 +1417,17 @@ def test_account_selection_recovery_sleep_ignores_generic_no_available_accounts(
     selection = AccountSelection(account=None, error_message="No available accounts", error_code="no_accounts")
 
     assert _account_selection_recovery_sleep_seconds(selection) is None
+
+
+def test_account_selection_recovery_sleep_honors_transient_backoff_deadline():
+    selection = AccountSelection(
+        account=None,
+        error_message="Transient account backoff is active. Try again in 29s",
+        error_code="transient_backoff",
+        resets_at=1_700_000_030,
+    )
+
+    assert _account_selection_recovery_sleep_seconds(selection) == 29.0
 
 
 @pytest.mark.parametrize(
@@ -39852,7 +39864,11 @@ async def test_emit_websocket_connect_failure_releases_response_create_gate(monk
 
 
 @pytest.mark.asyncio
-async def test_emit_websocket_terminal_error_releases_response_create_gate():
+@pytest.mark.parametrize(
+    ("error_code", "resets_at"),
+    [("upstream_unavailable", None), ("transient_backoff", 1_700_000_030)],
+)
+async def test_emit_websocket_terminal_error_releases_response_create_gate(error_code, resets_at):
     request_logs = _RequestLogsRecorder()
     service = proxy_service.ProxyService(_repo_factory(request_logs))
     request_state = proxy_service._WebSocketRequestState(
@@ -39876,10 +39892,17 @@ async def test_emit_websocket_terminal_error_releases_response_create_gate():
         websocket,
         client_send_lock=anyio.Lock(),
         request_state=request_state,
-        error_code="upstream_unavailable",
+        error_code=error_code,
         error_message="Previous response owner lookup failed; retry later.",
+        resets_at=resets_at,
     )
 
+    websocket_send.assert_awaited_once()
+    sent = websocket_send.await_args
+    assert sent is not None
+    event = json.loads(sent.args[0])
+    assert event["response"]["error"]["code"] == error_code
+    assert event["response"]["error"].get("resets_at") == resets_at
     assert response_create_gate.locked() is False
     assert request_state.awaiting_response_created is False
     assert request_state.response_create_gate_acquired is False
@@ -52102,6 +52125,7 @@ def test_maybe_dump_oversized_response_create_dedups_via_product_path(monkeypatc
 @pytest.mark.asyncio
 async def test_submit_http_bridge_request_reinlines_final_text(monkeypatch):
     service = proxy_service.ProxyService.__new__(proxy_service.ProxyService)
+    service._load_balancer = LoadBalancer(_repo_factory(_RequestLogsRecorder()))
     service._durable_bridge = None
     proxy_service._initialize_http_bridge_retry_circuit(service)
     original_text = json.dumps(
@@ -52191,6 +52215,7 @@ async def test_submit_http_bridge_request_reinlines_final_text(monkeypatch):
 @pytest.mark.asyncio
 async def test_submit_http_bridge_network_send_failure_is_neutral_and_not_replayed(monkeypatch):
     service = proxy_service.ProxyService.__new__(proxy_service.ProxyService)
+    service._load_balancer = LoadBalancer(_repo_factory(_RequestLogsRecorder()))
     service._durable_bridge = None
     proxy_service._initialize_http_bridge_retry_circuit(service)
     request_state = proxy_service._WebSocketRequestState(
@@ -52266,6 +52291,7 @@ async def test_submit_http_bridge_network_send_failure_is_neutral_and_not_replay
 @pytest.mark.asyncio
 async def test_submit_http_bridge_marks_ambiguous_operation_before_releasing_owner(monkeypatch):
     service = proxy_service.ProxyService.__new__(proxy_service.ProxyService)
+    service._load_balancer = LoadBalancer(_repo_factory(_RequestLogsRecorder()))
     events: list[str] = []
     service._durable_bridge = SimpleNamespace(
         mark_operation_unknown=AsyncMock(side_effect=lambda **_kwargs: events.append("mark") or True),
@@ -52334,6 +52360,7 @@ async def test_submit_http_bridge_marks_ambiguous_operation_before_releasing_own
 @pytest.mark.asyncio
 async def test_submit_http_bridge_preflight_failure_keeps_operation_pre_dispatch(monkeypatch):
     service = proxy_service.ProxyService.__new__(proxy_service.ProxyService)
+    service._load_balancer = LoadBalancer(_repo_factory(_RequestLogsRecorder()))
     service._durable_bridge = None
     proxy_service._initialize_http_bridge_retry_circuit(service)
     request_state = proxy_service._WebSocketRequestState(
@@ -52403,6 +52430,7 @@ async def test_submit_http_bridge_preflight_failure_keeps_operation_pre_dispatch
 @pytest.mark.asyncio
 async def test_submit_http_bridge_request_checks_queue_before_inlining(monkeypatch):
     service = proxy_service.ProxyService.__new__(proxy_service.ProxyService)
+    service._load_balancer = LoadBalancer(_repo_factory(_RequestLogsRecorder()))
     service._durable_bridge = None
     proxy_service._initialize_http_bridge_retry_circuit(service)
     request_state = proxy_service._WebSocketRequestState(

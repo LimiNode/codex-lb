@@ -1,0 +1,22 @@
+{"terminal_type": "response.completed", "upstream_turns": 2, "seconds_before_deadline": 5.994, "terminal": {"type": "response.completed", "response": {"id": "resp_fe32712747364fbb838ef9ce7d9b111d", "usage": {"input_tokens": 1, "output_tokens": 1}}}}
+F
+=================================== FAILURES ===================================
+_____________ test_open_socket_continuation_during_seeded_backoff ______________
+tests/integration/test_overload_warm_control.py:26: in test_open_socket_continuation_during_seeded_backoff
+    assert len(local_proxy.upstream.turns)==1 or local_proxy.upstream.turns[-1].arrived_at>=deadline
+E   AssertionError: assert (2 == 1 or 1796926360.7282467 >= 1796926366.7218482)
+E    +  where 2 = len([UpstreamTurn(account='overload-r5-active', arrived_at=1796926360.6821263, previous_response_id=None, status=200), Ups...d-r5-active', arrived_at=1796926360.7282467, previous_response_id='resp_78dc17de95d14f6dad666ca38d15012a', status=200)])
+E    +    where [UpstreamTurn(account='overload-r5-active', arrived_at=1796926360.6821263, previous_response_id=None, status=200), Ups...d-r5-active', arrived_at=1796926360.7282467, previous_response_id='resp_78dc17de95d14f6dad666ca38d15012a', status=200)] = MockUpstream(turns=[UpstreamTurn(account='overload-r5-active', arrived_at=1796926360.6821263, previous_response_id=Non...object at 0x781268abb610 [unset]>, hold=False, refusal_status=None, refused_turns_remaining=0, terminal_overload=False).turns
+E    +      where MockUpstream(turns=[UpstreamTurn(account='overload-r5-active', arrived_at=1796926360.6821263, previous_response_id=Non...object at 0x781268abb610 [unset]>, hold=False, refusal_status=None, refused_turns_remaining=0, terminal_overload=False) = Stand(url='http://127.0.0.1:41605', proxy=<fastapi.applications.FastAPI object at 0x78126cb5ef90>, upstream=MockUpstre...e, refused_turns_remaining=0, terminal_overload=False), client=<aiohttp.client.ClientSession object at 0x781267985e80>).upstream
+E    +  and   1796926360.7282467 = UpstreamTurn(account='overload-r5-active', arrived_at=1796926360.7282467, previous_response_id='resp_78dc17de95d14f6dad666ca38d15012a', status=200).arrived_at
+---------------------------- Captured log teardown -----------------------------
+WARNING  app.db.session:session.py:504 Cannot record a clean SQLite shutdown without the lifetime lock path=/tmp/codex-lb-tests-jwplanqe/codex-lb.db; the next startup will run the integrity check
+=============================== warnings summary ===============================
+tests/integration/test_overload_warm_control.py::test_open_socket_continuation_during_seeded_backoff
+  /opt/test-venv/lib/python3.14/site-packages/starlette/testclient.py:53: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = Callable[[], AbstractContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/integration/test_overload_warm_control.py::test_open_socket_continuation_during_seeded_backoff
+1 failed, 1 warning in 5.72s

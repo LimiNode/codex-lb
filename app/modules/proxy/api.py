@@ -32,6 +32,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.convertors import Convertor, register_url_convertor
 from starlette.datastructures import Headers
+from starlette.requests import ClientDisconnect
 from starlette.websockets import WebSocketState
 
 from app.core import usage as usage_core
@@ -6606,6 +6607,7 @@ async def _stream_responses(
                 service_cleanup_ready_event=(
                     responses_service_cleanup_ready_event if forwarded_request and reservation is not None else None
                 ),
+                downstream_request=request if prefer_http_bridge and bridge_active and not forwarded_request else None,
                 scheduler=turn_scheduler,
                 clock=turn_clock,
             )
@@ -6615,6 +6617,14 @@ async def _stream_responses(
             _reset_propagated_responses_owner_forward_dispatched(responses_owner_forward_dispatched_token)
             _reset_propagated_capacity_startup_ready(capacity_ready_token)
             _reset_propagated_capacity_startup_wait(capacity_wait_token)
+    except ClientDisconnect:
+        if _responses_origin_may_release_reservation(
+            service_cleanup_ready_event=responses_service_cleanup_ready_event,
+            owner_forward_dispatched_event=responses_owner_forward_dispatched_event,
+            owner_forward_rejected_event=responses_owner_forward_rejected_event,
+        ):
+            await reservation_cleanup.release(action="responses startup disconnect")
+        return Response()
     except BaseException:
         if _responses_origin_may_release_reservation(
             service_cleanup_ready_event=responses_service_cleanup_ready_event,
@@ -7615,6 +7625,32 @@ async def _wait_for_first_stream_probe(
         raise
 
 
+async def _wait_for_startup_or_disconnect(
+    request: Request,
+    probe: Coroutine[Any, Any, bool],
+    *,
+    scheduler: Scheduler,
+) -> bool:
+    async def wait_for_disconnect() -> None:
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+
+    startup = scheduler.create_task(probe)
+    disconnect = scheduler.create_task(wait_for_disconnect())
+    try:
+        await scheduler.wait((startup, disconnect), return_when=asyncio.FIRST_COMPLETED)
+        if disconnect.done():
+            disconnect.result()
+            raise ClientDisconnect()
+        return startup.result()
+    finally:
+        with anyio.CancelScope(shield=True):
+            for task in (startup, disconnect):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(startup, disconnect, return_exceptions=True)
+
+
 async def _probe_stream_startup_error(
     stream: AsyncIterator[str],
     *,
@@ -7624,13 +7660,14 @@ async def _probe_stream_startup_error(
     capacity_ready_event: asyncio.Event | None = None,
     handoff_task_sink: list[asyncio.Task[str]] | None = None,
     service_cleanup_ready_event: asyncio.Event | None = None,
+    downstream_request: Request | None = None,
     scheduler: Scheduler = REAL_SCHEDULER,
     clock: Clock = REAL_CLOCK,
 ) -> tuple[AsyncIterator[str], ProxyResponseError | OpenAIErrorEnvelopeModel | None]:
     if timeout_seconds is None:
         timeout_seconds = _STREAM_STARTUP_ERROR_PROBE_SECONDS
     first_task = _create_first_stream_probe_task(stream, scheduler=scheduler)
-    probe_done = await _wait_for_first_stream_probe(
+    probe = _wait_for_first_stream_probe(
         first_task,
         timeout_seconds=timeout_seconds,
         capacity_wait_event=capacity_wait_event,
@@ -7638,6 +7675,20 @@ async def _probe_stream_startup_error(
         scheduler=scheduler,
         clock=clock,
     )
+    if downstream_request is None:
+        probe_done = await probe
+    else:
+        try:
+            probe_done = await _wait_for_startup_or_disconnect(downstream_request, probe, scheduler=scheduler)
+        except BaseException:
+            # The probe may have just handed off the first-item task. Close
+            # that handoff here since the streaming response will not own it.
+            with anyio.CancelScope(shield=True):
+                if not first_task.done():
+                    first_task.cancel()
+                    await asyncio.gather(first_task, return_exceptions=True)
+                await _close_responses_stream_best_effort(stream, action="startup disconnect")
+            raise
     if service_cleanup_ready_event is not None:
         buffered_before_cleanup_ready: list[str] = []
         handoff_deadline = clock.monotonic() + timeout_seconds
@@ -8281,6 +8332,7 @@ async def _stream_response_error_events(
             error.type if error and error.type else "server_error",
             response_id=response_id,
             error_param=error.param_state if error else None,
+            resets_at=error.resets_at if error else None,
         )
         if not local_refusal and error_code in {
             "stream_incomplete",

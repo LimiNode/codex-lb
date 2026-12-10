@@ -1,0 +1,67 @@
+{
+  "kind": "analytical_reference_model",
+  "scenario": "one_active_one_paused_ordinary_pool",
+  "upstream": "mock recovers at 30 seconds",
+  "profiles": [
+    {
+      "clients": 1,
+      "recovery_at_seconds": 30,
+      "baseline_attempts": 31,
+      "candidate_attempts": 2,
+      "baseline_local_failures": 30,
+      "candidate_local_failures": 1,
+      "baseline_retry_amplification": 31.0,
+      "candidate_retry_amplification": 2.0,
+      "baseline_recovery_latency_seconds": 30,
+      "candidate_recovery_latency_seconds": 30
+    },
+    {
+      "clients": 4,
+      "recovery_at_seconds": 30,
+      "baseline_attempts": 124,
+      "candidate_attempts": 8,
+      "baseline_local_failures": 120,
+      "candidate_local_failures": 4,
+      "baseline_retry_amplification": 31.0,
+      "candidate_retry_amplification": 2.0,
+      "baseline_recovery_latency_seconds": 30,
+      "candidate_recovery_latency_seconds": 30
+    },
+    {
+      "clients": 8,
+      "recovery_at_seconds": 30,
+      "baseline_attempts": 248,
+      "candidate_attempts": 16,
+      "baseline_local_failures": 240,
+      "candidate_local_failures": 8,
+      "baseline_retry_amplification": 31.0,
+      "candidate_retry_amplification": 2.0,
+      "baseline_recovery_latency_seconds": 30,
+      "candidate_recovery_latency_seconds": 30
+    },
+    {
+      "clients": 16,
+      "recovery_at_seconds": 30,
+      "baseline_attempts": 496,
+      "candidate_attempts": 32,
+      "baseline_local_failures": 480,
+      "candidate_local_failures": 16,
+      "baseline_retry_amplification": 31.0,
+      "candidate_retry_amplification": 2.0,
+      "baseline_recovery_latency_seconds": 30,
+      "candidate_recovery_latency_seconds": 30
+    },
+    {
+      "clients": 32,
+      "recovery_at_seconds": 30,
+      "baseline_attempts": 992,
+      "candidate_attempts": 64,
+      "baseline_local_failures": 960,
+      "candidate_local_failures": 32,
+      "baseline_retry_amplification": 31.0,
+      "candidate_retry_amplification": 2.0,
+      "baseline_recovery_latency_seconds": 30,
+      "candidate_recovery_latency_seconds": 30
+    }
+  ]
+}

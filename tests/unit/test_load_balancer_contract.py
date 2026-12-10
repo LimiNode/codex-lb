@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import AsyncIterator, Collection
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -10,7 +11,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+import app.core.balancer.logic as balancer_logic
 import app.modules.proxy.load_balancer as load_balancer_module
+from app.core.clock import REAL_CLOCK, Clock
 from app.db.models import Account, AccountStatus, StickySession, StickySessionKind, UsageHistory
 from app.modules.accounts.repository import AccountsRepository
 from app.modules.api_keys.repository import ApiKeysRepository
@@ -20,6 +23,7 @@ from app.modules.proxy.repo_bundle import ProxyRepositories
 from app.modules.proxy.sticky_repository import StickyOwnerLookup, StickySessionsRepository
 from app.modules.request_logs.repository import RequestLogsRepository
 from app.modules.usage.repository import AdditionalUsageRepository, UsageRepository
+from tests.simulation.virtual_time import VirtualClock
 
 pytestmark = pytest.mark.unit
 
@@ -183,11 +187,12 @@ def _balancer(
     primary: dict[str, UsageHistory] | None = None,
     secondary: dict[str, UsageHistory] | None = None,
     monthly: dict[str, UsageHistory] | None = None,
+    clock: Clock = REAL_CLOCK,
 ) -> tuple[LoadBalancer, _AccountsRepository, _UsageRepository, _StickySessionsRepository]:
     accounts_repo = _AccountsRepository(accounts)
     usage_repo = _UsageRepository(primary=primary, secondary=secondary, monthly=monthly)
     sticky_repo = _StickySessionsRepository()
-    balancer = LoadBalancer(lambda: _repositories(accounts_repo, usage_repo, sticky_repo))
+    balancer = LoadBalancer(lambda: _repositories(accounts_repo, usage_repo, sticky_repo), clock=clock)
     balancer._selection_inputs_cache = cache
     return balancer, accounts_repo, usage_repo, sticky_repo
 
@@ -347,6 +352,268 @@ async def test_required_continuity_owner_miss_does_not_mark_healthy_pool_degrade
     assert selection.error_code == load_balancer_module.CONTINUITY_OWNER_UNAVAILABLE
     assert degraded_reasons == []
     assert normal_calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("required_continuity_owner", [False, True], ids=["ownership-constraint", "continuity-owner"])
+@pytest.mark.parametrize("sticky", [False, True], ids=["unbound", "sticky"])
+async def test_required_continuity_owner_waits_for_backoff(
+    selection_cache: AccountSelectionCache,
+    monkeypatch: pytest.MonkeyPatch,
+    required_continuity_owner: bool,
+    sticky: bool,
+) -> None:
+    owner = _account("contract-backoff-owner")
+    available_alternate = _account("contract-backoff-alternate")
+    clock = VirtualClock()
+    monkeypatch.setattr(balancer_logic, "time", SimpleNamespace(time=clock.time))
+    balancer, _, _, _ = _balancer([owner, available_alternate], selection_cache, clock=clock)
+    await balancer.record_error_backoff(owner)
+
+    async def select() -> AccountSelection:
+        return await balancer.select_account(
+            "contract-owner-with-soft-key" if sticky else None,
+            sticky_kind=StickySessionKind.PROMPT_CACHE if sticky else None,
+            required_account_id=owner.id,
+            required_account_is_ownership_constraint=not required_continuity_owner,
+            required_continuity_owner=required_continuity_owner,
+            lease_kind="stream",
+        )
+
+    blocked = await select()
+    assert blocked.account is None and blocked.lease is None
+    assert blocked.error_code == "transient_backoff"
+    assert blocked.resets_at == 1_700_000_030
+
+    clock.step_to(30)
+    selection = await select()
+    assert selection.account is not None
+    assert selection.account.id == owner.id
+    assert selection.error_code is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sticky", [False, True], ids=["unbound", "soft-sticky"])
+@pytest.mark.parametrize("routing_strategy", ["usage_weighted", "single_account"])
+async def test_non_owner_account_restrictions_respect_transient_backoff(
+    selection_cache: AccountSelectionCache,
+    sticky: bool,
+    routing_strategy: load_balancer_module.RoutingStrategy,
+) -> None:
+    preferred = _account("contract-backed-off-preference")
+    alternate = _account("contract-healthy-alternate")
+    balancer, _, _, sticky_repo = _balancer([preferred, alternate], selection_cache)
+    if sticky:
+        sticky_repo.account_id = preferred.id
+    balancer._runtime[preferred.id] = load_balancer_module.RuntimeState(
+        error_count=5,
+        last_error_at=time.time() - 1.0,
+    )
+    sticky_key = "contract-soft-preference" if sticky else None
+    sticky_kind = StickySessionKind.PROMPT_CACHE if sticky else None
+
+    selected = await balancer.select_account(
+        sticky_key,
+        sticky_kind=sticky_kind,
+        required_account_id=preferred.id,
+        routing_strategy=routing_strategy,
+    )
+    assert selected.account is None
+
+    if routing_strategy == "usage_weighted":
+        fallback = await balancer.select_account(sticky_key, sticky_kind=sticky_kind, routing_strategy=routing_strategy)
+        assert fallback.account is not None and fallback.account.id == alternate.id
+
+
+@pytest.mark.asyncio
+async def test_unbound_sole_account_respects_transient_backoff(selection_cache: AccountSelectionCache) -> None:
+    account = _account("contract-only-backed-off-account")
+    balancer, _, _, _ = _balancer([account], selection_cache)
+    balancer._runtime[account.id] = load_balancer_module.RuntimeState(
+        error_count=5,
+        last_error_at=time.time() - 1.0,
+    )
+
+    selected = await balancer.select_account()
+    assert selected.account is None
+
+
+@pytest.mark.asyncio
+async def test_unbound_sole_account_reports_transient_backoff_deadline(
+    selection_cache: AccountSelectionCache,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    account = _account("contract-only-backed-off-deadline")
+    balancer, _, _, _ = _balancer([account], selection_cache)
+    now = time.time()
+    balancer._runtime[account.id] = load_balancer_module.RuntimeState(
+        error_count=3,
+        last_error_at=now - 1.0,
+    )
+    degraded_reasons: list[str] = []
+    monkeypatch.setattr(load_balancer_module, "set_degraded", degraded_reasons.append)
+
+    selected = await balancer.select_account()
+
+    assert selected.account is None
+    assert selected.error_code == "transient_backoff"
+    assert selected.resets_at is not None
+    assert selected.error_message is not None
+    assert "Transient account backoff is active" in selected.error_message
+    assert degraded_reasons == []
+
+
+@pytest.mark.asyncio
+async def test_unbound_sole_account_backoff_is_built_by_error_handling(
+    selection_cache: AccountSelectionCache,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    account = _account("contract-overload-built-backoff")
+    clock = VirtualClock()
+    monkeypatch.setattr(balancer_logic, "time", SimpleNamespace(time=clock.time))
+    balancer, _, _, _ = _balancer([account], selection_cache, clock=clock)
+    degraded_reasons: list[str] = []
+    monkeypatch.setattr(load_balancer_module, "set_degraded", degraded_reasons.append)
+
+    for _ in range(3):
+        await balancer.record_error_backoff(account)
+
+    selected = await balancer.select_account()
+
+    assert selected.account is None
+    assert selected.error_code == "transient_backoff"
+    assert selected.resets_at == 1_700_000_120
+    assert degraded_reasons == []
+
+    clock.step_to(120)
+    recovered = await balancer.select_account()
+
+    assert recovered.account is not None
+    assert recovered.account.id == account.id
+
+
+@pytest.mark.asyncio
+async def test_paused_plus_active_topology_reports_transient_backoff_and_recovers(
+    selection_cache: AccountSelectionCache,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    paused = _account("contract-paused-topology")
+    paused.status = AccountStatus.PAUSED
+    active = _account("contract-active-topology")
+    clock = VirtualClock(epoch_value=1_700_000_000.25)
+    monkeypatch.setattr(balancer_logic, "time", SimpleNamespace(time=clock.time))
+    balancer, _, _, _ = _balancer([paused, active], selection_cache, clock=clock)
+    degraded_reasons: list[str] = []
+    monkeypatch.setattr(load_balancer_module, "set_degraded", degraded_reasons.append)
+
+    for _ in range(3):
+        await balancer.record_error_backoff(active)
+
+    deadline = clock.time() + 120
+    clock.step_to(119.999)
+    selected = await balancer.select_account()
+
+    assert selected.account is None
+    assert selected.error_code == "transient_backoff"
+    assert selected.resets_at == 1_700_000_121
+    assert paused.status == AccountStatus.PAUSED
+    assert degraded_reasons == []
+
+    clock.step_to(120)
+    assert clock.time() == deadline
+    recovered = await balancer.select_account()
+
+    assert recovered.account is not None
+    assert recovered.account.id == active.id
+    assert paused.status == AccountStatus.PAUSED
+    assert degraded_reasons == []
+
+
+@pytest.mark.asyncio
+async def test_hard_owner_backoff_does_not_bypass_stream_cap(
+    selection_cache: AccountSelectionCache,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner = _account("contract-hard-owner-cap")
+    alternate = _account("contract-hard-owner-cap-alternate")
+    clock = VirtualClock()
+    monkeypatch.setattr(balancer_logic, "time", SimpleNamespace(time=clock.time))
+    balancer, _, _, _ = _balancer([owner, alternate], selection_cache, clock=clock)
+    await balancer.record_error_backoff(owner)
+    during_backoff = await balancer.select_account(
+        required_account_id=owner.id,
+        required_continuity_owner=True,
+        lease_kind="stream",
+        concurrency_caps=_CONCURRENCY_CAPS,
+    )
+    assert during_backoff.account is None
+    assert during_backoff.lease is None
+    assert during_backoff.error_code == "transient_backoff"
+    assert during_backoff.resets_at == 1_700_000_030
+    clock.step_to(30)
+
+    first = await balancer.select_account(
+        required_account_id=owner.id,
+        required_continuity_owner=True,
+        lease_kind="stream",
+        concurrency_caps=_CONCURRENCY_CAPS,
+    )
+    second = await balancer.select_account(
+        required_account_id=owner.id,
+        required_continuity_owner=True,
+        lease_kind="stream",
+        concurrency_caps=_CONCURRENCY_CAPS,
+    )
+
+    assert first.account is not None
+    assert first.account.id == owner.id
+    assert second.account is None
+    assert second.error_code == "account_stream_cap"
+    await balancer.release_account_lease(first.lease)
+
+
+@pytest.mark.asyncio
+async def test_proven_sticky_owner_waits_for_backoff_without_rebinding(
+    selection_cache: AccountSelectionCache,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner = _account("contract-backoff-sticky-owner")
+    alternate = _account("contract-backoff-sticky-alternate")
+    clock = VirtualClock()
+    monkeypatch.setattr(balancer_logic, "time", SimpleNamespace(time=clock.time))
+    balancer, _, _, sticky_repo = _balancer([owner, alternate], selection_cache, clock=clock)
+    sticky_repo.account_id = owner.id
+    await balancer.record_error_backoff(owner)
+
+    selected = await balancer.select_account("contract-hard-owner", sticky_kind=StickySessionKind.CODEX_SESSION)
+    assert selected.account is None
+    assert selected.error_code == "transient_backoff"
+    assert selected.resets_at == 1_700_000_030
+    assert sticky_repo.account_id == owner.id
+
+    clock.step_to(30)
+    recovered = await balancer.select_account("contract-hard-owner", sticky_kind=StickySessionKind.CODEX_SESSION)
+    assert recovered.account is not None and recovered.account.id == owner.id
+    assert sticky_repo.account_id == owner.id
+
+
+@pytest.mark.asyncio
+async def test_required_continuity_owner_paused_still_fails_closed(
+    selection_cache: AccountSelectionCache,
+) -> None:
+    owner = _account("contract-paused-owner")
+    owner.status = AccountStatus.PAUSED
+    available_alternate = _account("contract-paused-alternate")
+    balancer, _, _, _ = _balancer([owner, available_alternate], selection_cache)
+
+    selection = await balancer.select_account(
+        required_account_id=owner.id,
+        required_continuity_owner=True,
+        lease_kind="stream",
+    )
+
+    assert selection.account is None
+    assert selection.error_code == load_balancer_module.CONTINUITY_OWNER_UNAVAILABLE
 
 
 @pytest.mark.asyncio

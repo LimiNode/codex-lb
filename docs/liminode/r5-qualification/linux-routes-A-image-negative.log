@@ -1,0 +1,99 @@
+FFF                                                                      [100%]
+=================================== FAILURES ===================================
+_________ test_backoff_longer_than_budget_returns_typed_deadline[http] _________
+
+local_proxy = Stand(url='http://127.0.0.1:40011', proxy=<fastapi.applications.FastAPI object at 0x7eaacfdf3380>, upstream=MockUpstre...e, refused_turns_remaining=0, terminal_overload=False), client=<aiohttp.client.ClientSession object at 0x7eaacab26900>)
+transport = 'http'
+
+    @pytest.mark.parametrize("transport", ["http", "sse", "websocket"])
+    async def test_backoff_longer_than_budget_returns_typed_deadline(local_proxy: Stand, transport: Transport) -> None:
+        await _configure(local_proxy, transport=transport)
+        deadline = await local_proxy.seed_backoff()
+
+        status, body = await local_proxy.turn(transport)
+
+        if transport == "http":
+            assert status == 503
+        error = _error(body)
+>       assert error["code"] == "transient_backoff", body
+E       AssertionError: {'error': {'message': 'No available accounts. Service is operating in degraded mode: all upstream accounts are unavailable', 'type': 'server_error', 'code': 'no_accounts'}}
+E       assert 'no_accounts' == 'transient_backoff'
+E
+E         - transient_backoff
+E         + no_accounts
+
+tests/integration/test_overload_recovery_policy.py:265: AssertionError
+------------------------------ Captured log call -------------------------------
+WARNING  app.modules.proxy.load_balancer:load_balancer.py:1000 No account selected strategy=usage_weighted sticky=True model=gpt-5.1 error=No available accounts
+WARNING  app.core.resilience.degradation:degradation.py:23 Operating in degraded mode: all upstream accounts are unavailable
+ERROR    app.modules.proxy.api:runtime_logging.py:576 proxy_error_response request_id=e01b380d-93f8-44e7-84ec-bba39763f834 method=POST path=/v1/responses status=503 code="no_accounts" message="No available accounts. Service is operating in degraded mode: all upstream accounts are unavailable"
+---------------------------- Captured log teardown -----------------------------
+WARNING  app.db.session:session.py:504 Cannot record a clean SQLite shutdown without the lifetime lock path=/tmp/codex-lb-tests-hi2fl5a8/codex-lb.db; the next startup will run the integrity check
+_________ test_backoff_longer_than_budget_returns_typed_deadline[sse] __________
+
+local_proxy = Stand(url='http://127.0.0.1:34321', proxy=<fastapi.applications.FastAPI object at 0x7eaacadfaba0>, upstream=MockUpstre...e, refused_turns_remaining=0, terminal_overload=False), client=<aiohttp.client.ClientSession object at 0x7eaacab10ad0>)
+transport = 'sse'
+
+    @pytest.mark.parametrize("transport", ["http", "sse", "websocket"])
+    async def test_backoff_longer_than_budget_returns_typed_deadline(local_proxy: Stand, transport: Transport) -> None:
+        await _configure(local_proxy, transport=transport)
+        deadline = await local_proxy.seed_backoff()
+
+        status, body = await local_proxy.turn(transport)
+
+        if transport == "http":
+            assert status == 503
+        error = _error(body)
+>       assert error["code"] == "transient_backoff", body
+E       AssertionError: {'type': 'response.failed', 'response': {'object': 'response', 'status': 'failed', 'error': {'message': 'No available ...e unavailable', 'type': 'server_error', 'code': 'no_accounts'}, 'incomplete_details': None, ...}, 'sequence_number': 1}
+E       assert 'no_accounts' == 'transient_backoff'
+E
+E         - transient_backoff
+E         + no_accounts
+
+tests/integration/test_overload_recovery_policy.py:265: AssertionError
+------------------------------ Captured log call -------------------------------
+WARNING  app.modules.proxy.load_balancer:load_balancer.py:1000 No account selected strategy=usage_weighted sticky=True model=gpt-5.1 error=No available accounts
+WARNING  app.core.resilience.degradation:degradation.py:23 Operating in degraded mode: all upstream accounts are unavailable
+---------------------------- Captured log teardown -----------------------------
+WARNING  app.db.session:session.py:504 Cannot record a clean SQLite shutdown without the lifetime lock path=/tmp/codex-lb-tests-hi2fl5a8/codex-lb.db; the next startup will run the integrity check
+______ test_backoff_longer_than_budget_returns_typed_deadline[websocket] _______
+
+local_proxy = Stand(url='http://127.0.0.1:42515', proxy=<fastapi.applications.FastAPI object at 0x7eaacab10c20>, upstream=MockUpstre...e, refused_turns_remaining=0, terminal_overload=False), client=<aiohttp.client.ClientSession object at 0x7eaac88592b0>)
+transport = 'websocket'
+
+    @pytest.mark.parametrize("transport", ["http", "sse", "websocket"])
+    async def test_backoff_longer_than_budget_returns_typed_deadline(local_proxy: Stand, transport: Transport) -> None:
+        await _configure(local_proxy, transport=transport)
+        deadline = await local_proxy.seed_backoff()
+
+        status, body = await local_proxy.turn(transport)
+
+        if transport == "http":
+            assert status == 503
+        error = _error(body)
+>       assert error["code"] == "transient_backoff", body
+E       AssertionError: {'type': 'error', 'status': 503, 'error': {'message': 'No available accounts. Service is operating in degraded mode: all upstream accounts are unavailable', 'type': 'server_error', 'code': 'no_accounts'}}
+E       assert 'no_accounts' == 'transient_backoff'
+E
+E         - transient_backoff
+E         + no_accounts
+
+tests/integration/test_overload_recovery_policy.py:265: AssertionError
+------------------------------ Captured log call -------------------------------
+WARNING  app.modules.proxy.load_balancer:load_balancer.py:1000 No account selected strategy=usage_weighted sticky=True model=gpt-5.1 error=No available accounts
+WARNING  app.core.resilience.degradation:degradation.py:23 Operating in degraded mode: all upstream accounts are unavailable
+WARNING  app.modules.proxy.service:mixin.py:4140 Websocket account selection failed request_id=ws_c64c7fa2ce404676bf04bcb22c48e745 model=gpt-5.1 preferred_account_id=None require_preferred=False error_code=no_accounts error=No available accounts. Service is operating in degraded mode: all upstream accounts are unavailable excluded_count=0 api_key_present=False
+---------------------------- Captured log teardown -----------------------------
+WARNING  app.db.session:session.py:504 Cannot record a clean SQLite shutdown without the lifetime lock path=/tmp/codex-lb-tests-hi2fl5a8/codex-lb.db; the next startup will run the integrity check
+=============================== warnings summary ===============================
+tests/integration/test_overload_recovery_policy.py::test_backoff_longer_than_budget_returns_typed_deadline[http]
+  /opt/test-venv/lib/python3.14/site-packages/starlette/testclient.py:53: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = Callable[[], AbstractContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/integration/test_overload_recovery_policy.py::test_backoff_longer_than_budget_returns_typed_deadline[http]
+FAILED tests/integration/test_overload_recovery_policy.py::test_backoff_longer_than_budget_returns_typed_deadline[sse]
+FAILED tests/integration/test_overload_recovery_policy.py::test_backoff_longer_than_budget_returns_typed_deadline[websocket]
+3 failed, 15 deselected, 1 warning in 8.86s

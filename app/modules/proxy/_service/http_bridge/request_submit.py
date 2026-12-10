@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Literal, Mapping, cast
 from uuid import uuid4
 
+from app.core.balancer.logic import TRANSIENT_BACKOFF
 from app.core.clients.files import create_file as core_create_file  # noqa: F401
 from app.core.clients.files import finalize_file as core_finalize_file  # noqa: F401
 from app.core.clients.proxy import (  # noqa: F401
@@ -91,6 +92,7 @@ from app.modules.proxy._service.http_bridge.accepted_replay import (
 )
 from app.modules.proxy._service.http_bridge.helpers import (
     _HTTP_BRIDGE_COOLDOWN_SUPPRESSION_ATTR,
+    _HTTP_BRIDGE_DISPATCH_BACKOFF_TERMINAL_ATTR,
     _HTTP_BRIDGE_PRE_SUBMIT_FAILURE_ATTR,
     _await_task_deferring_cancellation,
     _bind_http_bridge_proxy_injected_anchor,
@@ -101,13 +103,16 @@ from app.modules.proxy._service.http_bridge.helpers import (
     _http_bridge_durable_lease_ttl_seconds,
     _http_bridge_is_previous_response_owner_unavailable,
     _http_bridge_key_strength,
+    _http_bridge_live_turn_state_alias_owner,
     _http_bridge_payload_looks_like_full_resend,
     _http_bridge_precreated_retry_failure_error,
+    _http_bridge_previous_response_owner_unavailable_error,
     _http_bridge_prewarm_enabled,
     _http_bridge_request_budget_seconds,
     _http_bridge_request_counts_against_queue,
     _http_bridge_request_state_holds_safe_replay,
     _http_bridge_retry_circuit_attempt_selection_for_pending_requests,
+    _http_bridge_turn_state_alias_key,
     _log_http_bridge_event,
     _record_continuity_fail_closed,
     _record_http_bridge_prewarm_outcome,
@@ -175,6 +180,7 @@ from app.modules.proxy._service.support import (
     _HARD_HTTP_BRIDGE_AFFINITY_KINDS,  # noqa: F401
     _REQUEST_TRANSPORT_WEBSOCKET,
     _WEBSOCKET_FULL_REPLAY_WAIT_POLL_SECONDS,  # noqa: F401
+    AccountDispatchBackoff,
     _api_key_fair_share_threshold_pct_from_settings,
     _clear_websocket_request_error_overrides,
     _copy_websocket_route_metadata_from_session,
@@ -185,6 +191,7 @@ from app.modules.proxy._service.support import (
     _request_log_client_fields,
     _websocket_request_can_replay_before_visible_output,
     _WebSocketRequestState,
+    require_account_dispatch_available,
 )
 from app.modules.proxy._service.support import (
     _websocket_route_log_kwargs as _websocket_route_log_kwargs,
@@ -368,6 +375,105 @@ async def _rollback_http_bridge_recovery_turn_state_registration(
         service._durable_bridge.rollback_recovery_turn_state_registration(receipt=receipt)
     )
     return await _await_task_deferring_cancellation(rollback_task)
+
+
+@dataclass(frozen=True, slots=True)
+class _HTTPBridgeRecoveryAliasBeforeSubmit:
+    owner: _HTTPBridgeSession | None
+    primary_turn_state: str | None
+    generation: int | None
+
+
+class _HTTPBridgeRecoveryAliasRollbackError(ProxyResponseError):
+    def __init__(self) -> None:
+        super().__init__(
+            502,
+            openai_error(
+                "bridge_continuity_persistence_failed", "Response continuity could not be restored; retry the request."
+            ),
+            local_pre_dispatch_refusal=True,
+        )
+
+
+def _require_http_bridge_recovery_alias_available(session: _HTTPBridgeSession | None) -> None:
+    if session is not None and session.recovery_alias_rollback_failed:
+        raise _HTTPBridgeRecoveryAliasRollbackError()
+
+
+def _http_bridge_recovery_alias_before_submit(
+    service: Any, session: _HTTPBridgeSession, turn_state: str
+) -> _HTTPBridgeRecoveryAliasBeforeSubmit:
+    owner = (
+        session
+        if turn_state in session.downstream_turn_state_aliases
+        else _http_bridge_live_turn_state_alias_owner(service, session, turn_state)
+    )
+    if owner is None:
+        return _HTTPBridgeRecoveryAliasBeforeSubmit(None, None, None)
+    return _HTTPBridgeRecoveryAliasBeforeSubmit(
+        owner, owner.downstream_turn_state, owner.turn_state_alias_registration_generations.get(turn_state)
+    )
+
+
+async def _rollback_http_bridge_recovery_alias_before_submit(
+    service: Any,
+    session: _HTTPBridgeSession,
+    *,
+    receipt: DurableBridgeAliasRegistrationReceipt,
+    generation: int | None,
+    before: _HTTPBridgeRecoveryAliasBeforeSubmit,
+) -> tuple[bool, asyncio.CancelledError | None]:
+    turn_state = receipt.alias_value
+    key = _http_bridge_turn_state_alias_key(turn_state, session.key.api_key_id)
+
+    def owns_alias_generation() -> bool:
+        return (
+            service._http_bridge_sessions.get(session.key) is session
+            and session.durable_session_id == receipt.session_id
+            and session.durable_owner_epoch == receipt.owner_epoch
+            and session.turn_state_alias_registration_generations.get(turn_state) == generation
+        )
+
+    async with service._http_bridge_lock:
+        if not owns_alias_generation() or service._http_bridge_turn_state_index.get(key) != session.key:
+            return False, None
+    try:
+        rolled_back, cancellation = await _rollback_http_bridge_recovery_turn_state_registration(service, receipt)
+    except Exception:
+        rolled_back = False
+        cancellation = None
+        logger.warning("Failed to restore durable HTTP bridge recovery alias before dispatch", exc_info=True)
+    async with service._http_bridge_lock:
+        if not owns_alias_generation():
+            return rolled_back, cancellation
+        session.turn_state_alias_registration_generations.pop(turn_state, None)
+        session.downstream_turn_state_aliases.discard(turn_state)
+        if session.downstream_turn_state == turn_state:
+            session.downstream_turn_state = None
+        if service._http_bridge_turn_state_index.get(key) != session.key:
+            return rolled_back, cancellation
+        service._http_bridge_turn_state_index.pop(key, None)
+        if not rolled_back:
+            # Keep canonical ownership so admitted siblings can publish their
+            # terminal aliases. Block new admissions while the reader drains.
+            session.recovery_alias_rollback_failed = True
+            session.upstream_control.reconnect_requested = True
+            session.upstream_control.retire_after_drain = True
+            return False, cancellation
+        prior_owner = before.owner
+        if (
+            prior_owner is not None
+            and prior_owner.durable_session_id == receipt.previous_alias_session_id
+            and prior_owner.durable_owner_epoch == receipt.previous_alias_owner_epoch
+            and service._http_bridge_sessions.get(prior_owner.key) is prior_owner
+        ):
+            prior_owner.downstream_turn_state_aliases.add(turn_state)
+            if before.generation is not None:
+                prior_owner.turn_state_alias_registration_generations[turn_state] = before.generation
+            if prior_owner.downstream_turn_state is None:
+                prior_owner.downstream_turn_state = before.primary_turn_state
+            service._http_bridge_turn_state_index[key] = prior_owner.key
+    return rolled_back, cancellation
 
 
 def _bridge_thread_cache_identity(session: Any) -> ThreadCacheIdentity | None:
@@ -682,6 +788,23 @@ def _http_bridge_session_unowned_locked(
 
 
 class _HTTPBridgeRequestSubmitMixin:
+    async def _dispatch_http_bridge_request(
+        self: Any,
+        session: _HTTPBridgeSession,
+        request_state: _WebSocketRequestState,
+        text_data: str,
+        *,
+        on_send_started: Callable[[], None] | None = None,
+        clock: Clock,
+    ) -> None:
+        _require_http_bridge_recovery_alias_available(session)
+        require_account_dispatch_available(self._load_balancer, session.account.id)
+        # The send helper performs only synchronous preflight before marking
+        # the attempt and starting the write on this session generation.
+        await _send_http_bridge_request_text_with_archive_id(
+            session, request_state, text_data, on_send_started=on_send_started, clock=clock
+        )
+
     @staticmethod
     def _http_bridge_clean_close_retry_max_count() -> int:
         configured = _HTTP_BRIDGE_CLEAN_CLOSE_RETRY_MAX_COUNT
@@ -988,6 +1111,7 @@ class _HTTPBridgeRequestSubmitMixin:
         text_data: str,
         queue_limit: int,
         recovery_turn_state: str | None = None,
+        dispatch_backoff_owner_id: str | None = None,
     ) -> None:
         request_scope_id = ensure_request_scope_id()
         owned_unanchored_handoff = session.unanchored_reservation_id == request_scope_id
@@ -1000,6 +1124,7 @@ class _HTTPBridgeRequestSubmitMixin:
                 request_scope_id=request_scope_id,
                 owned_unanchored_handoff=owned_unanchored_handoff,
                 recovery_turn_state=recovery_turn_state,
+                dispatch_backoff_owner_id=dispatch_backoff_owner_id,
             )
         finally:
             _release_http_bridge_unanchored_handoff(
@@ -1058,8 +1183,14 @@ class _HTTPBridgeRequestSubmitMixin:
         request_scope_id: str,
         owned_unanchored_handoff: bool,
         recovery_turn_state: str | None = None,
+        dispatch_backoff_owner_id: str | None = None,
     ) -> None:
         clock = clock_for(self)
+        _require_http_bridge_recovery_alias_available(session)
+        if dispatch_backoff_owner_id is not None and session.account.id != dispatch_backoff_owner_id:
+            raise _http_bridge_previous_response_owner_unavailable_error()
+        if not session.closed:
+            require_account_dispatch_available(self._load_balancer, session.account.id)
         # Own admission from submit entry, not from the dispatch registration:
         # a concurrent cooldown-suppressed sibling retires a session no turn
         # owns, and between the retry-circuit gate and that registration this
@@ -1643,6 +1774,9 @@ class _HTTPBridgeRequestSubmitMixin:
         if session.closed:
             async with session.lifecycle_lock:
                 if session.closed:
+                    if dispatch_backoff_owner_id is not None:
+                        await _cleanup_unsubmitted_recovery_claim()
+                        raise _http_bridge_previous_response_owner_unavailable_error()
                     current_session = session
                     http_bridge_sessions = getattr(self, "_http_bridge_sessions", None)
                     bridge_lock = getattr(self, "_http_bridge_lock", None)
@@ -1869,6 +2003,7 @@ class _HTTPBridgeRequestSubmitMixin:
                     max(0.0, clock.monotonic() - request_state.bridge_queue_wait_started_at) * 1000
                 )
             async with session.lifecycle_lock:
+                _require_http_bridge_recovery_alias_available(session)
                 current_session = session
                 http_bridge_sessions = getattr(self, "_http_bridge_sessions", None)
                 bridge_lock = getattr(self, "_http_bridge_lock", None)
@@ -1886,6 +2021,10 @@ class _HTTPBridgeRequestSubmitMixin:
                 detached_handoff_can_submit = (
                     owned_unanchored_handoff and session.upstream_control.retire_after_drain and not session.closed
                 )
+                if dispatch_backoff_owner_id is not None and (
+                    session.closed or session.account.id != dispatch_backoff_owner_id
+                ):
+                    raise _http_bridge_previous_response_owner_unavailable_error()
                 if session.closed and current_session is session and not session.upstream_control.retire_after_drain:
                     recovered = await self._retry_http_bridge_request_on_fresh_upstream(
                         session,
@@ -1919,12 +2058,19 @@ class _HTTPBridgeRequestSubmitMixin:
                         openai_error("upstream_unavailable", "HTTP responses session bridge is closed"),
                     )
                 recovery_receipt: DurableBridgeAliasRegistrationReceipt | None = None
+                recovery_alias_before_submit: _HTTPBridgeRecoveryAliasBeforeSubmit | None = None
+                recovery_alias_generation: int | None = None
                 upstream_send_started = False
+                generation_claimed = False
                 try:
                     if recovery_turn_state is not None:
                         registration_cancellation: asyncio.CancelledError | None = None
                         try:
                             async with session.recovery_alias_lock:
+                                async with self._http_bridge_lock:
+                                    recovery_alias_before_submit = _http_bridge_recovery_alias_before_submit(
+                                        self, session, recovery_turn_state
+                                    )
                                 registration_task = scheduler_for(self).create_task(
                                     self._register_http_bridge_recovery_turn_state_locked(
                                         session,
@@ -1938,6 +2084,9 @@ class _HTTPBridgeRequestSubmitMixin:
                                     ),
                                     registration_cancellation,
                                 ) = await _await_task_deferring_cancellation(registration_task)
+                                recovery_alias_generation = session.turn_state_alias_registration_generations.get(
+                                    recovery_turn_state
+                                )
                                 if registration_cancellation is not None or not recovery_alias_registered:
                                     session.closed = True
                                     session.upstream_control.reconnect_requested = True
@@ -2135,6 +2284,7 @@ class _HTTPBridgeRequestSubmitMixin:
                         request_state.verified_stale_anchor_replay
                         and request_state.verified_stale_anchor_retry_circuit_generation_captured
                     ):
+                        require_account_dispatch_available(self._load_balancer, session.account.id)
                         circuit_key = request_state.verified_stale_anchor_retry_circuit_key
                         claim_outcome: bool | None = False
                         if circuit_key is not None:
@@ -2199,13 +2349,15 @@ class _HTTPBridgeRequestSubmitMixin:
                         upstream_send_started = True
 
                     try:
-                        await _send_http_bridge_request_text_with_archive_id(
+                        await self._dispatch_http_bridge_request(
                             session,
                             request_state,
                             text_data,
                             on_send_started=mark_upstream_send_started,
                             clock=clock,
                         )
+                    except (AccountDispatchBackoff, _HTTPBridgeRecoveryAliasRollbackError):
+                        raise
                     except BaseException as exc:
                         request_state.recovery_attempt_dispatched = upstream_send_started
                         request_state.operation_dispatched = (
@@ -2230,24 +2382,37 @@ class _HTTPBridgeRequestSubmitMixin:
                     request_state.recovery_attempt_dispatched = True
                     request_state.operation_dispatched = request_state.operation_id is not None
                     session.last_used_at = clock.monotonic()
-                except asyncio.CancelledError:
+                except (AccountDispatchBackoff, asyncio.CancelledError) as exc:
                     if recovery_receipt is not None and not upstream_send_started:
-                        session.closed = True
-                        session.upstream_control.reconnect_requested = True
-                        session.upstream_control.retire_after_drain = True
+                        if isinstance(exc, asyncio.CancelledError):
+                            session.closed = True
+                            session.upstream_control.reconnect_requested = True
+                            session.upstream_control.retire_after_drain = True
                         async with session.recovery_alias_lock:
                             try:
-                                (
-                                    rolled_back,
-                                    _rollback_cancellation,
-                                ) = await _rollback_http_bridge_recovery_turn_state_registration(
-                                    self,
-                                    recovery_receipt,
-                                )
+                                if isinstance(exc, AccountDispatchBackoff) and recovery_alias_before_submit is not None:
+                                    (
+                                        rolled_back,
+                                        rollback_cancellation,
+                                    ) = await _rollback_http_bridge_recovery_alias_before_submit(
+                                        self,
+                                        session,
+                                        receipt=recovery_receipt,
+                                        generation=recovery_alias_generation,
+                                        before=recovery_alias_before_submit,
+                                    )
+                                else:
+                                    (
+                                        rolled_back,
+                                        rollback_cancellation,
+                                    ) = await _rollback_http_bridge_recovery_turn_state_registration(
+                                        self, recovery_receipt
+                                    )
                             except Exception:
                                 rolled_back = False
+                                rollback_cancellation = None
                                 logger.warning(
-                                    "Failed to roll back cancelled HTTP bridge recovery alias",
+                                    "Failed to roll back HTTP bridge recovery alias before dispatch",
                                     exc_info=True,
                                 )
                             if not rolled_back:
@@ -2258,7 +2423,33 @@ class _HTTPBridgeRequestSubmitMixin:
                                     session_id=request_state.session_id,
                                     upstream_error_code="bridge_continuity_persistence_failed",
                                 )
+                                if isinstance(exc, AccountDispatchBackoff):
+                                    raise _HTTPBridgeRecoveryAliasRollbackError() from exc
+                            if rollback_cancellation is not None:
+                                raise rollback_cancellation
+                    if generation_claimed and isinstance(exc, AccountDispatchBackoff):
+                        # The durable generation advanced. A subsequent replay
+                        # must enter with fresh proof, even though no send ran.
+                        setattr(exc, _HTTP_BRIDGE_DISPATCH_BACKOFF_TERMINAL_ATTR, True)
                     raise
+        except AccountDispatchBackoff as exc:
+            cleanup_task = scheduler_for(self).create_task(
+                self._cleanup_http_bridge_submit_interruption(
+                    session,
+                    request_state=request_state,
+                    gate_acquired=gate_acquired,
+                    request_enqueued=request_enqueued,
+                    counted_in_queue=True,
+                    admission_waiter_registered=admission_waiter_registered,
+                    reset_recovery_checkpoint=True,
+                )
+            )
+            rollback_succeeded, cancellation = await _await_task_deferring_cancellation(cleanup_task)
+            if cancellation is not None:
+                raise cancellation
+            if not rollback_succeeded:
+                setattr(exc, _HTTP_BRIDGE_DISPATCH_BACKOFF_TERMINAL_ATTR, True)
+            raise
         except ProxyResponseError:
             await self._cleanup_http_bridge_submit_interruption(
                 session,
@@ -2554,9 +2745,13 @@ class _HTTPBridgeRequestSubmitMixin:
                     async with session.pending_lock:
                         session.pending_requests.append(warmup_state)
                     request_enqueued = True
-                    warmup_send_started = True
-                    await _send_http_bridge_request_text_with_archive_id(
-                        session, warmup_state, warmup_text, clock=clock
+
+                    def mark_warmup_send_started() -> None:
+                        nonlocal warmup_send_started
+                        warmup_send_started = True
+
+                    await self._dispatch_http_bridge_request(
+                        session, warmup_state, warmup_text, on_send_started=mark_warmup_send_started, clock=clock
                     )
                 while True:
                     try:
@@ -2630,7 +2825,7 @@ class _HTTPBridgeRequestSubmitMixin:
                     request_enqueued=request_enqueued,
                     counted_in_queue=False,
                 )
-                if is_local_overload_error_code(code):
+                if isinstance(exc, AccountDispatchBackoff) or is_local_overload_error_code(code):
                     session.prewarmed = False
                     request_state.prewarm_latency_ms = int(max(0.0, clock.monotonic() - prewarm_started_at) * 1000)
                     request_state.prewarm_status = "skipped"
@@ -2680,7 +2875,9 @@ class _HTTPBridgeRequestSubmitMixin:
         request_enqueued: bool,
         counted_in_queue: bool,
         admission_waiter_registered: bool = False,
-    ) -> None:
+        reset_recovery_checkpoint: bool = False,
+    ) -> bool:
+        rollback_succeeded = True
         retire_closed_session = False
         async with session.pending_lock:
             if request_enqueued and request_state in session.pending_requests:
@@ -2699,9 +2896,10 @@ class _HTTPBridgeRequestSubmitMixin:
             and session.durable_owner_epoch is not None
         ):
             rollback_recovery_attempt = getattr(self._durable_bridge, "rollback_recovery_attempt_before_dispatch", None)
+            rolled_back = False
             if callable(rollback_recovery_attempt):
                 try:
-                    await _call_with_supported_optional_kwargs(
+                    rolled_back = await _call_with_supported_optional_kwargs(
                         rollback_recovery_attempt,
                         optional_kwargs={},
                         session_id=session.durable_session_id,
@@ -2716,6 +2914,12 @@ class _HTTPBridgeRequestSubmitMixin:
                         request_state.request_id,
                         exc_info=True,
                     )
+            if rolled_back and reset_recovery_checkpoint:
+                request_state.recovery_attempt_fingerprint = None
+                request_state.recovery_attempt_session_id = None
+                request_state.recovery_attempt_owner_epoch = None
+            if not rolled_back:
+                rollback_succeeded = False
         if (
             (request_state.operation_created or request_state.operation_rebound)
             and request_state.operation_registered
@@ -2725,6 +2929,7 @@ class _HTTPBridgeRequestSubmitMixin:
             and session.durable_owner_epoch is not None
         ):
             rollback_operation = getattr(self._durable_bridge, "rollback_operation_before_dispatch", None)
+            rolled_back = False
             if callable(rollback_operation):
                 try:
                     rolled_back = await _call_with_supported_optional_kwargs(
@@ -2761,6 +2966,8 @@ class _HTTPBridgeRequestSubmitMixin:
                         request_state.operation_id = None
                         request_state.operation_fingerprint = None
                         request_state.operation_parent_response_id = None
+            if not rolled_back:
+                rollback_succeeded = False
         self._cancel_request_state_api_key_reservation_heartbeat(request_state)
         if request_state.response_create_gate is not None:
             if gate_acquired or request_state.response_create_gate_acquired:
@@ -2798,6 +3005,7 @@ class _HTTPBridgeRequestSubmitMixin:
                 allow_liveness_revive=False,
             )
         await self._maybe_release_idle_http_bridge_session_lease(session)
+        return rollback_succeeded
 
     async def _http_bridge_reacquire_snapshot(
         self: Any,
@@ -3674,22 +3882,25 @@ class _HTTPBridgeRequestSubmitMixin:
                 require_preferred_account=request_state.file_required_preferred_account,
             )
             if send_request:
-                retry_text_data = self._http_bridge_text_with_account_installation_id(
-                    session,
-                    request_state,
-                    retry_text_data,
-                )
                 if using_fresh_replay:
-                    _bind_http_bridge_proxy_injected_anchor(
-                        self,
-                        request_state,
-                        response_id=None,
-                        proxy_injected=False,
+                    retry_text_data = _text_with_account_installation_id(
+                        retry_text_data, getattr(session.account, "codex_installation_id", None)
                     )
-                    request_state.request_text = retry_text_data
-                await _send_http_bridge_request_text_with_archive_id(
-                    session, request_state, retry_text_data, clock=clock
-                )
+
+                    def bind_fresh_replay() -> None:
+                        _bind_http_bridge_proxy_injected_anchor(
+                            self, request_state, response_id=None, proxy_injected=False
+                        )
+                        request_state.request_text = retry_text_data
+
+                    await self._dispatch_http_bridge_request(
+                        session, request_state, retry_text_data, on_send_started=bind_fresh_replay, clock=clock
+                    )
+                else:
+                    retry_text_data = self._http_bridge_text_with_account_installation_id(
+                        session, request_state, retry_text_data
+                    )
+                    await self._dispatch_http_bridge_request(session, request_state, retry_text_data, clock=clock)
             _clear_websocket_request_error_overrides(request_state)
             session.last_used_at = clock.monotonic()
             return True
@@ -3699,7 +3910,10 @@ class _HTTPBridgeRequestSubmitMixin:
             # failure instead of falling back to the earlier close reason.
             raise
         except ProxyResponseError as exc:
-            if _http_bridge_is_previous_response_owner_unavailable(exc):
+            error = _parse_openai_error(exc.payload)
+            if (error is not None and error.code == TRANSIENT_BACKOFF) or (
+                _http_bridge_is_previous_response_owner_unavailable(exc)
+            ):
                 raise
             logger.warning("HTTP bridge retry on fresh upstream failed", exc_info=True)
             return False
@@ -4132,7 +4346,7 @@ class _HTTPBridgeRequestSubmitMixin:
                     await self._release_request_state_account_response_create_lease(request_state)
                     return False
             request_text = self._http_bridge_text_with_account_installation_id(session, request_state, request_text)
-            await _send_http_bridge_request_text_with_archive_id(session, request_state, request_text, clock=clock)
+            await self._dispatch_http_bridge_request(session, request_state, request_text, clock=clock)
             session.last_used_at = clock.monotonic()
             request_state.clean_close_retry_result = True
             return True
@@ -4150,6 +4364,7 @@ class _HTTPBridgeRequestSubmitMixin:
                 request_state.error_message_override,
                 request_state.error_type_override,
                 request_state.error_param_override,
+                request_state.error_resets_at_override,
             ) = _http_bridge_precreated_retry_failure_error(exc)
             if isinstance(exc, ProxyResponseError):
                 logger.info(
@@ -4246,7 +4461,7 @@ class _HTTPBridgeRequestSubmitMixin:
                 require_preferred_account=bound_to_current_account,
             )
             request_text = self._http_bridge_text_with_account_installation_id(session, request_state, request_text)
-            await _send_http_bridge_request_text_with_archive_id(session, request_state, request_text, clock=clock)
+            await self._dispatch_http_bridge_request(session, request_state, request_text, clock=clock)
             session.last_used_at = clock.monotonic()
             return "retried"
         except UpstreamWebSocketTransportError:
@@ -4258,6 +4473,7 @@ class _HTTPBridgeRequestSubmitMixin:
                 request_state.error_message_override,
                 request_state.error_type_override,
                 request_state.error_param_override,
+                request_state.error_resets_at_override,
             ) = _http_bridge_precreated_retry_failure_error(exc)
             if isinstance(exc, ProxyResponseError):
                 logger.info(
@@ -4438,7 +4654,7 @@ class _HTTPBridgeRequestSubmitMixin:
                     )
                 operation_rebound_for_retry = True
             retry_text = self._http_bridge_text_with_account_installation_id(session, request_state, retry_text)
-            await _send_http_bridge_request_text_with_archive_id(
+            await self._dispatch_http_bridge_request(
                 session,
                 request_state,
                 retry_text,
@@ -4482,6 +4698,15 @@ class _HTTPBridgeRequestSubmitMixin:
             if isinstance(exc, ProxyResponseError):
                 error = _parse_openai_error(exc.payload)
                 code = _normalize_error_code(error.code if error else None, error.type if error else None)
+                if code == TRANSIENT_BACKOFF:
+                    (
+                        request_state.error_http_status_override,
+                        request_state.error_code_override,
+                        request_state.error_message_override,
+                        request_state.error_type_override,
+                        request_state.error_param_override,
+                        request_state.error_resets_at_override,
+                    ) = _http_bridge_precreated_retry_failure_error(exc)
                 if code == _NO_SECURITY_WORK_AUTHORIZED_ACCOUNTS_CODE and request_state.event_queue is not None:
                     await request_state.event_queue.put(
                         format_sse_event(
