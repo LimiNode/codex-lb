@@ -8281,6 +8281,7 @@ async def _stream_response_error_events(
             error.type if error and error.type else "server_error",
             response_id=response_id,
             error_param=error.param_state if error else None,
+            resets_at=error.resets_at if error else None,
         )
         if not local_refusal and error_code in {
             "stream_incomplete",
