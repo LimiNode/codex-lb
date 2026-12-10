@@ -1441,6 +1441,8 @@ class _HTTPBridgeSession:
     # ``closed`` is fail-closed for normal request reuse.
     handoff_in_progress: bool = False
     handoff_future: asyncio.Future["_HTTPBridgeSession"] | None = None
+    # Keep a canonical reader for admitted work while refusing new turns.
+    recovery_alias_rollback_failed: bool = False
     account_lease: AccountLease | None = None
     upstream_close_attempted: bool = False
     seen_tool_call_keys: dict[ToolCallDedupeKey, None] = field(default_factory=dict)

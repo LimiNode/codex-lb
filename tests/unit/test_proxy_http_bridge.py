@@ -26051,11 +26051,13 @@ async def test_recovery_submit_interruption_after_alias_commit_preserves_ownersh
         return True
 
     release_live_session = AsyncMock(return_value=None)
+    register_previous_response_id = AsyncMock(return_value=DurableBridgeAliasRegistration.REGISTERED)
     service._durable_bridge = cast(
         Any,
         SimpleNamespace(
             register_recovery_turn_state=register_recovery_turn_state,
             rollback_recovery_turn_state_registration=rollback_recovery_turn_state_registration,
+            register_previous_response_id=register_previous_response_id,
             release_live_session=release_live_session,
         ),
     )
@@ -26126,10 +26128,21 @@ async def test_recovery_submit_interruption_after_alias_commit_preserves_ownersh
                     assert not session.upstream_control.retire_after_drain
                 else:
                     assert alias_key not in service._http_bridge_turn_state_index
-                    assert key not in service._http_bridge_sessions
-                    assert service._http_bridge_detached_sessions[id(session)] is session
+                    assert service._http_bridge_sessions[key] is session
+                    assert id(session) not in service._http_bridge_detached_sessions
                     assert session.upstream_control.retire_after_drain
                     active_backoff = False
+                    with pytest.raises(proxy_service.ProxyResponseError) as lookup:
+                        await service._get_or_create_http_bridge_session(
+                            key,
+                            headers={},
+                            affinity=session.affinity,
+                            api_key=None,
+                            request_model=request_state.model,
+                            idle_ttl_seconds=120,
+                            max_sessions=4,
+                        )
+                    assert lookup.value.payload["error"]["code"] == "bridge_continuity_persistence_failed"
                     with pytest.raises(proxy_service.ProxyResponseError) as followup:
                         await service._submit_http_bridge_request(
                             session,
@@ -26137,7 +26150,7 @@ async def test_recovery_submit_interruption_after_alias_commit_preserves_ownersh
                             text_data="{}",
                             queue_limit=2,
                         )
-                    assert followup.value.payload["error"]["code"] == "upstream_unavailable"
+                    assert followup.value.payload["error"]["code"] == "bridge_continuity_persistence_failed"
             else:
                 assert exc_info.value.payload["error"]["resets_at"] == 47
                 assert service._http_bridge_turn_state_index[alias_key] == previous_session.key
@@ -26171,6 +26184,10 @@ async def test_recovery_submit_interruption_after_alias_commit_preserves_ownersh
     assert session.queued_request_count == int(rollback_error or newer_owner)
     assert session.pending_requests == (deque([sibling]) if rollback_error or newer_owner else deque())
     if rollback_error:
+        assert await service._register_http_bridge_previous_response_id(session, "resp-sibling-completed")
+        register_previous_response_id.assert_awaited_once()
+        assert service._http_bridge_previous_response_index[("resp-sibling-completed", None)] == key
+        close.assert_not_awaited()
         assert await service._detach_http_bridge_request(session, request_state=sibling)
         close.assert_awaited_once()
         release_live_session.assert_awaited_once()

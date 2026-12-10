@@ -384,6 +384,22 @@ class _HTTPBridgeRecoveryAliasBeforeSubmit:
     generation: int | None
 
 
+class _HTTPBridgeRecoveryAliasRollbackError(ProxyResponseError):
+    def __init__(self) -> None:
+        super().__init__(
+            502,
+            openai_error(
+                "bridge_continuity_persistence_failed", "Response continuity could not be restored; retry the request."
+            ),
+            local_pre_dispatch_refusal=True,
+        )
+
+
+def _require_http_bridge_recovery_alias_available(session: _HTTPBridgeSession | None) -> None:
+    if session is not None and session.recovery_alias_rollback_failed:
+        raise _HTTPBridgeRecoveryAliasRollbackError()
+
+
 def _http_bridge_recovery_alias_before_submit(
     service: Any, session: _HTTPBridgeSession, turn_state: str
 ) -> _HTTPBridgeRecoveryAliasBeforeSubmit:
@@ -438,12 +454,11 @@ async def _rollback_http_bridge_recovery_alias_before_submit(
             return rolled_back, cancellation
         service._http_bridge_turn_state_index.pop(key, None)
         if not rolled_back:
-            # The provisional alias is no longer safe to route through. Drop
-            # the affected generation from admission while its reader drains
-            # turns that have already started upstream.
+            # Keep canonical ownership so admitted siblings can publish their
+            # terminal aliases. Block new admissions while the reader drains.
+            session.recovery_alias_rollback_failed = True
             session.upstream_control.reconnect_requested = True
             session.upstream_control.retire_after_drain = True
-            service._detach_http_bridge_session_locked(session.key, expected_session=session, mark_closed=False)
             return False, cancellation
         prior_owner = before.owner
         if (
@@ -782,6 +797,7 @@ class _HTTPBridgeRequestSubmitMixin:
         on_send_started: Callable[[], None] | None = None,
         clock: Clock,
     ) -> None:
+        _require_http_bridge_recovery_alias_available(session)
         require_account_dispatch_available(self._load_balancer, session.account.id)
         # The send helper performs only synchronous preflight before marking
         # the attempt and starting the write on this session generation.
@@ -1170,6 +1186,7 @@ class _HTTPBridgeRequestSubmitMixin:
         dispatch_backoff_owner_id: str | None = None,
     ) -> None:
         clock = clock_for(self)
+        _require_http_bridge_recovery_alias_available(session)
         if dispatch_backoff_owner_id is not None and session.account.id != dispatch_backoff_owner_id:
             raise _http_bridge_previous_response_owner_unavailable_error()
         if not session.closed:
@@ -1986,6 +2003,7 @@ class _HTTPBridgeRequestSubmitMixin:
                     max(0.0, clock.monotonic() - request_state.bridge_queue_wait_started_at) * 1000
                 )
             async with session.lifecycle_lock:
+                _require_http_bridge_recovery_alias_available(session)
                 current_session = session
                 http_bridge_sessions = getattr(self, "_http_bridge_sessions", None)
                 bridge_lock = getattr(self, "_http_bridge_lock", None)
@@ -2338,7 +2356,7 @@ class _HTTPBridgeRequestSubmitMixin:
                             on_send_started=mark_upstream_send_started,
                             clock=clock,
                         )
-                    except AccountDispatchBackoff:
+                    except (AccountDispatchBackoff, _HTTPBridgeRecoveryAliasRollbackError):
                         raise
                     except BaseException as exc:
                         request_state.recovery_attempt_dispatched = upstream_send_started
@@ -2406,14 +2424,7 @@ class _HTTPBridgeRequestSubmitMixin:
                                     upstream_error_code="bridge_continuity_persistence_failed",
                                 )
                                 if isinstance(exc, AccountDispatchBackoff):
-                                    raise ProxyResponseError(
-                                        502,
-                                        openai_error(
-                                            "bridge_continuity_persistence_failed",
-                                            "Response continuity could not be restored; retry the request.",
-                                        ),
-                                        local_pre_dispatch_refusal=True,
-                                    ) from exc
+                                    raise _HTTPBridgeRecoveryAliasRollbackError() from exc
                             if rollback_cancellation is not None:
                                 raise rollback_cancellation
                     if generation_claimed and isinstance(exc, AccountDispatchBackoff):
