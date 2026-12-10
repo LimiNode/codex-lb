@@ -114,15 +114,24 @@ Linux and GitHub-hosted CI results remain unavailable.
 
 The hard-owner contract applies to a new selection, including the owner
 validation paths that re-enter it. The WebSocket scenarios connect a fresh
-downstream socket per turn. In two additional diagnostic runs with C, a
-continuation on the same downstream WebSocket sent no second upstream turn
-and ended with `upstream_request_timeout` even though about six seconds of
-backoff fit inside the configured ten-second request budget. Warm WebSocket
-and warm bridge recovery remain unqualified. C stays on **HOLD**
+downstream socket per turn. In the warm WebSocket negative control, the
+mock sent `response.created` and `response.completed` for the first turn.
+A continuation on the same open socket reached the upstream about six
+seconds before the owner's deadline and completed in all three images.
+The early arrivals were 5.996 seconds (A), 5.994 seconds (B) and
+5.995 seconds (C). A mock that skipped
+`response.created` instead stalled at response-create admission and hid
+the early dispatch. The warm WebSocket path therefore retains the beta.9
+behavior and fails the broader hard-owner recovery requirement. Warm
+bridge reuse remains unqualified. C stays on **HOLD**
 for production rollout. B is **READY FOR CONTROLLED CANARY** on the strength
 of its Linux route results and the verified SQLite rollback. Its scope is the
 ordinary fix. The verdict does not cover a rollout beyond the canary, and
 the hosted and full-suite CI gaps remain.
+[Warm-socket fixture patch](../../../docs/liminode/r5-qualification/warm-websocket-negative-control.patch.gz)
+· [A](../../../docs/liminode/r5-qualification/linux-routes-A-warm-control.log)
+· [B](../../../docs/liminode/r5-qualification/linux-routes-B-warm-control.log)
+· [C](../../../docs/liminode/r5-qualification/linux-routes-C-warm-negative.log)
 
 ## Linux reproduction
 
@@ -164,6 +173,11 @@ For A, build the test layer on the official image and run with
 `-k longer_than_budget` to reproduce the three expected failures. For B,
 use the ordinary image and run with
 `-k 'not mixed_ordinary_and_continuation and not sustained_http_503'`.
+To reproduce the warm-socket negative control, apply the compressed fixture
+patch in a disposable checkout of this PR, then run the same container
+command with the mounted tests and
+`tests/integration/test_overload_warm_control.py` as the pytest target.
+All three images are expected to fail the deadline assertion.
 
 ## Rollback and GitHub Actions
 
