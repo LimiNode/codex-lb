@@ -1,0 +1,13 @@
+{"deadline_extension_seconds": 30.225692, "dispatch_seconds_before_original_deadline": 29.777835, "independent_upstream_failures": 3, "premature_dispatches": 1, "recovery_deadline_shortened_in_fixture": true, "same_owner_recovered": true, "transport": "websocket", "warm_upstream_overload_errors": 1}
+x{"deadline_extension_seconds": 30.749345, "dispatch_seconds_before_original_deadline": 29.405951, "independent_upstream_failures": 3, "premature_dispatches": 1, "recovery_deadline_shortened_in_fixture": true, "same_owner_recovered": true, "transport": "http_bridge", "warm_upstream_overload_errors": 1}
+x
+=============================== warnings summary ===============================
+tests/integration/test_overload_warm_paths.py::test_warm_transport_respects_owner_backoff[websocket]
+  /opt/test-venv/lib/python3.14/site-packages/starlette/testclient.py:53: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = Callable[[], AbstractContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+XFAIL tests/integration/test_overload_warm_paths.py::test_warm_transport_respects_owner_backoff[websocket] - Pending warm-owner admission gate: {"deadline_extension_seconds": 30.225692, "dispatch_seconds_before_original_deadline": 29.777835, "independent_upstream_failures": 3, "premature_dispatches": 1, "recovery_deadline_shortened_in_fixture": true, "same_owner_recovered": true, "transport": "websocket", "warm_upstream_overload_errors": 1}
+XFAIL tests/integration/test_overload_warm_paths.py::test_warm_transport_respects_owner_backoff[http_bridge] - Pending warm-owner admission gate: {"deadline_extension_seconds": 30.749345, "dispatch_seconds_before_original_deadline": 29.405951, "independent_upstream_failures": 3, "premature_dispatches": 1, "recovery_deadline_shortened_in_fixture": true, "same_owner_recovered": true, "transport": "http_bridge", "warm_upstream_overload_errors": 1}
+2 xfailed, 1 warning in 12.94s

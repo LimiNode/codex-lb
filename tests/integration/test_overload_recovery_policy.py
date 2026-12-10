@@ -39,6 +39,8 @@ class UpstreamTurn:
     arrived_at: float
     previous_response_id: str | None
     status: int
+    websocket_connection: int | None = None
+    terminal_error: str | None = None
 
 
 @dataclass
@@ -50,13 +52,26 @@ class MockUpstream:
     refusal_status: int | None = None
     refused_turns_remaining: int = 0
     terminal_overload: bool = False
+    websocket_created_frames: bool = False
+    websocket_terminal_overload: bool = False
+    websocket_connections: int = 0
 
-    def observe(self, request: web.Request, payload: dict[str, str], status: int) -> None:
+    def observe(
+        self,
+        request: web.Request,
+        payload: dict[str, str],
+        status: int,
+        *,
+        websocket_connection: int | None = None,
+        terminal_error: str | None = None,
+    ) -> None:
         turn = UpstreamTurn(
             request.headers.get("chatgpt-account-id"),
             time.time(),
             payload.get("previous_response_id"),
             status,
+            websocket_connection,
+            terminal_error,
         )
         self.turns.append(turn)
         self.arrivals.put_nowait(turn)
@@ -65,10 +80,28 @@ class MockUpstream:
         if request.headers.get("Upgrade", "").lower() == "websocket":
             ws = web.WebSocketResponse()
             await ws.prepare(request)
+            self.websocket_connections += 1
+            connection = self.websocket_connections
             async for message in ws:
                 assert message.type == WSMsgType.TEXT
-                self.observe(request, json.loads(message.data), 200)
-                await ws.send_json(_complete())
+                response_id = _response_id()
+                error = "server_is_overloaded" if self.websocket_terminal_overload else None
+                self.observe(
+                    request, json.loads(message.data), 200, websocket_connection=connection, terminal_error=error
+                )
+                if self.websocket_created_frames:
+                    await ws.send_json(
+                        {
+                            "type": "response.created",
+                            "response": {"id": response_id, "object": "response", "status": "in_progress"},
+                        }
+                    )
+                if error:
+                    failure = json.loads(_overload_sse_event(error).removeprefix("data: "))
+                    failure["response"]["id"] = response_id
+                    await ws.send_json(failure)
+                else:
+                    await ws.send_json(_complete(response_id))
             return ws
 
         payload = await request.json()
@@ -100,8 +133,8 @@ def _response_id() -> str:
     return f"resp_{uuid4().hex}"
 
 
-def _complete() -> dict[str, object]:
-    return json.loads(_success_sse_event(_response_id()).removeprefix("data: "))
+def _complete(response_id: str) -> dict[str, object]:
+    return json.loads(_success_sse_event(response_id).removeprefix("data: "))
 
 
 @dataclass

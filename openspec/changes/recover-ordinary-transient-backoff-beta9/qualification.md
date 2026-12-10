@@ -1,5 +1,9 @@
 # R5 overload recovery
 
+The [R6 warm-path audit](warm-path-audit.md) extends the C results below.
+The [standalone B branch](https://github.com/LimiNode/codex-lb/tree/fix/beta9-overload-ordinary-only)
+records the native POST/SSE correction and qualification of `ln.5-ordinary`.
+
 The [OpenSpec account-routing change](specs/account-routing/spec.md)
 defines the routing contract. For a fresh selection, C keeps the required
 owner and returns `transient_backoff` with `resets_at` while that owner is

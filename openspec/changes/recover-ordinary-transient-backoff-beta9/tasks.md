@@ -55,3 +55,13 @@
       isolated upgrade and rollback.
 - [ ] 5.6 Qualify warm-connection reuse paths that do not re-enter selection
       before considering C for deployment.
+
+## R6 warm reuse diagnosis
+
+- [x] 6.1 Trace owner resolution, admission and dispatch for warm WebSocket,
+      HTTP bridge, reconnect and replay.
+- [x] 6.2 Record native warm WebSocket and HTTP bridge negative controls
+      with a continuing upstream overload on the exact C image.
+- [x] 6.3 Specify the dispatch guard, per-turn cleanup and replay fences.
+- [ ] 6.4 Implement and requalify cold and warm routes, including a backoff
+      update during admission and durable bridge cleanup.
