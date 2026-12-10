@@ -39863,7 +39863,11 @@ async def test_emit_websocket_connect_failure_releases_response_create_gate(monk
 
 
 @pytest.mark.asyncio
-async def test_emit_websocket_terminal_error_releases_response_create_gate():
+@pytest.mark.parametrize(
+    ("error_code", "resets_at"),
+    [("upstream_unavailable", None), ("transient_backoff", 1_700_000_030)],
+)
+async def test_emit_websocket_terminal_error_releases_response_create_gate(error_code, resets_at):
     request_logs = _RequestLogsRecorder()
     service = proxy_service.ProxyService(_repo_factory(request_logs))
     request_state = proxy_service._WebSocketRequestState(
@@ -39887,10 +39891,15 @@ async def test_emit_websocket_terminal_error_releases_response_create_gate():
         websocket,
         client_send_lock=anyio.Lock(),
         request_state=request_state,
-        error_code="upstream_unavailable",
+        error_code=error_code,
         error_message="Previous response owner lookup failed; retry later.",
+        resets_at=resets_at,
     )
 
+    websocket_send.assert_awaited_once()
+    event = json.loads(websocket_send.await_args.args[0])
+    assert event["response"]["error"]["code"] == error_code
+    assert event["response"]["error"].get("resets_at") == resets_at
     assert response_create_gate.locked() is False
     assert request_state.awaiting_response_created is False
     assert request_state.response_create_gate_acquired is False

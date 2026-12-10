@@ -2394,6 +2394,7 @@ class _WebSocketMixin:
                             error_message=ownership_selection.error_message
                             or "Conversation owner account is unavailable",
                             error_type="server_error",
+                            resets_at=ownership_selection.resets_at,
                             downstream_activity=downstream_activity,
                         )
                         request_state = None
@@ -7217,6 +7218,7 @@ class _WebSocketMixin:
         error_message: str,
         error_type: str = "server_error",
         error_param: OpenAIErrorParam | JsonValue | None = None,
+        resets_at: int | None = None,
         downstream_activity: _DownstreamWebSocketActivity | None = None,
     ) -> None:
         proxy = cast(_WebSocketServiceProtocol, self)
@@ -7234,6 +7236,7 @@ class _WebSocketMixin:
             error_type=error_type,
             response_id=_websocket_downstream_response_id(request_state),
             error_param=error_param,
+            resets_at=resets_at,
         )
         response_create_gate = request_state.response_create_gate
         if response_create_gate is not None:
