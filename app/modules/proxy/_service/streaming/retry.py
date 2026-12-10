@@ -15,6 +15,7 @@ from app.core.balancer import failover_decision
 from app.core.balancer.logic import (
     BURST_SAME_ACCOUNT_MAX_RETRIES,
     BURST_SURFACE_RETRY_AFTER_SECONDS,
+    TRANSIENT_BACKOFF,
     burst_same_account_backoff_seconds,
 )
 from app.core.balancer.types import ClassifiedFailure, UpstreamError
@@ -1641,10 +1642,12 @@ class _StreamingRetryMixin:
                             raise last_pre_dispatch_transport_error
                         yield _render_dispatch_transport_error(last_pre_dispatch_transport_error)
                         return
-                    if selection.error_code == USAGE_LIMIT_REACHED:
+                    if selection.error_code == USAGE_LIMIT_REACHED or (
+                        selection.error_code == TRANSIENT_BACKOFF and not require_preferred_account
+                    ):
                         await _drain_pending_post_refresh_penalty_on_terminal(settlement)
-                        no_accounts_msg = selection.error_message or "Usage limit reached"
                         status_code, error_payload = selection_failure_response(selection)
+                        error_message = error_payload["error"]["message"]
                         await proxy._write_request_log(
                             affinity_observation=affinity_observation,
                             account_id=None,
@@ -1653,8 +1656,8 @@ class _StreamingRetryMixin:
                             model=payload.model,
                             latency_ms=int((clock.monotonic() - start) * 1000),
                             status="error",
-                            error_code=USAGE_LIMIT_REACHED,
-                            error_message=no_accounts_msg,
+                            error_code=selection.error_code,
+                            error_message=error_message,
                             reasoning_effort=payload.reasoning.effort if payload.reasoning else None,
                             transport=request_transport,
                             upstream_transport=upstream_stream_transport,
@@ -1668,9 +1671,9 @@ class _StreamingRetryMixin:
                             raise ProxyResponseError(status_code, error_payload)
                         yield format_sse_event(
                             response_failed_event(
-                                USAGE_LIMIT_REACHED,
-                                no_accounts_msg,
-                                error_type=USAGE_LIMIT_REACHED,
+                                selection.error_code,
+                                error_message,
+                                error_type=error_payload["error"]["type"],
                                 response_id=request_id,
                                 resets_at=selection.resets_at,
                             )
