@@ -114,8 +114,11 @@ Linux and GitHub-hosted CI results remain unavailable.
 
 The hard-owner contract applies to a new selection, including the owner
 validation paths that re-enter it. The WebSocket scenarios connect a fresh
-downstream socket per turn. Warm upstream WebSockets and warm bridge sessions
-can bypass selection on reuse, so those paths remain unqualified. C stays on **HOLD**
+downstream socket per turn. In two additional diagnostic runs with C, a
+continuation on the same downstream WebSocket sent no second upstream turn
+and ended with `upstream_request_timeout` even though about six seconds of
+backoff fit inside the configured ten-second request budget. Warm WebSocket
+and warm bridge recovery remain unqualified. C stays on **HOLD**
 for production rollout. B is **READY FOR CONTROLLED CANARY** on the strength
 of its Linux route results and the verified SQLite rollback. Its scope is the
 ordinary fix. The verdict does not cover a rollout beyond the canary, and
